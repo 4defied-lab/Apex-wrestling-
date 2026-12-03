@@ -4,6 +4,7 @@ import { openingRecordFor } from '../data/records';
 import { ROSTER } from '../data/roster';
 import { NOVA_LOOK } from '../game/creation';
 import { openingElo } from '../game/elo';
+import { PLAYER_START_FANS, seedFans } from '../game/fans';
 import { PLAYER_START_LEAGUE, type Seat } from '../game/leagues';
 import { TITLES, type TitleId } from '../game/titles';
 import { localDay } from '../game/time';
@@ -64,8 +65,19 @@ export function createInitialState(now = Date.now()): PlayerState {
       { id: 'seed-clear', text: 'Dirt Sheet: Nova Quell is cleared to work the Arena.' },
     ],
     elo,
+    playerFans: PLAYER_START_FANS,
+    rosterFans: Object.fromEntries(
+      ROSTER.map((wrestler) => {
+        const leagueId = ROSTER_ASSIGNMENTS[wrestler.id]?.leagueId ?? 'yard';
+        return [wrestler.id, seedFans(wrestler.id, leagueId)];
+      }),
+    ),
+    accountId: '',
+    hallOfFame: [],
     opponentId: 'willa-trent',
     challenge: null,
+    tournamentEntry: null,
+    tournamentResults: [],
     lastSettledSeed: null,
   };
 }

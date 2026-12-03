@@ -18,14 +18,41 @@ export interface WrestlerProfile {
   finisher: string;
   record: RecordBook;
   elo: number;
+  fans: number;
   titles: string[];
+  champion: boolean;
   age: number;
   stage: CareerStage;
   leagueId: LeagueId;
   leagueName: string;
+  retired?: boolean;
 }
 
 export function profileFor(state: PlayerState, id: string): WrestlerProfile | null {
+  const retired = state.hallOfFame.find((entry) => entry.id === id);
+  if (retired && !(state.hasCreated && id === state.wrestler.id)) {
+    return {
+      id,
+      ringName: retired.ringName,
+      nickname: retired.nickname,
+      alignment: retired.alignment,
+      look: retired.look,
+      stats: retired.stats,
+      inRing: applyStage(retired.stats, retired.age),
+      signatureMove: retired.signatureMove,
+      finisher: retired.finisher,
+      record: retired.record,
+      elo: state.elo[id] ?? 0,
+      fans: retired.fans,
+      titles: retired.titles,
+      champion: false,
+      age: retired.age,
+      stage: careerStage(retired.age),
+      leagueId: retired.leagueId,
+      leagueName: `${leagueById(retired.leagueId).name} · Hall of Fame`,
+      retired: true,
+    };
+  }
   if (id === state.wrestler.id) {
     return {
       id,
@@ -39,7 +66,9 @@ export function profileFor(state: PlayerState, id: string): WrestlerProfile | nu
       finisher: state.wrestler.finisher,
       record: state.record,
       elo: state.elo[id] ?? 0,
+      fans: state.playerFans,
       titles: beltNames(state, id),
+      champion: beltNames(state, id).length > 0,
       age: state.playerAge,
       stage: careerStage(state.playerAge),
       leagueId: state.playerLeague,
@@ -61,7 +90,9 @@ export function profileFor(state: PlayerState, id: string): WrestlerProfile | nu
     finisher: wrestler.finisher,
     record: state.rosterRecords[id] ?? { wins: 0, losses: 0, draws: 0 },
     elo: state.elo[id] ?? 0,
+    fans: state.rosterFans[id] ?? 0,
     titles: beltNames(state, id),
+    champion: beltNames(state, id).length > 0,
     age: seat.age,
     stage: careerStage(seat.age),
     leagueId: seat.leagueId,

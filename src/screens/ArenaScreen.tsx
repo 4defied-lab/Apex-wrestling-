@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
+import { TitleBadge } from '../components/TitleBadge';
 import { findRosterWrestler } from '../data/roster';
 import { applyStage } from '../game/career';
 import { nextElo } from '../game/elo';
 import { leagueById } from '../game/leagues';
-import { rosterIdsInLeague } from '../game/people';
+import { profileFor, rosterIdsInLeague } from '../game/people';
 import { keySpotLines } from '../game/rankings';
 import { matchPurse } from '../game/rewards';
+import { canAfford, DEFAULT_STAKE, MIN_STAKE, stakeSettlement } from '../game/stakes';
 import { TITLES } from '../game/titles';
 import { simulateMatch, type MatchEvent, type MatchResult, type Strategy, type Wrestler } from '../engine/matchEngine';
 import { usePlayer } from '../state/PlayerContext';
@@ -40,6 +42,9 @@ export function ArenaScreen() {
   const [result, setResult] = useState<MatchResult | null>(null);
   const [shown, setShown] = useState(0);
   const [settlement, setSettlement] = useState<Settlement | null>(null);
+  const [stake, setStake] = useState(DEFAULT_STAKE);
+  const [stakeNote, setStakeNote] = useState<string | null>(null);
+  const lockedStake = useRef(DEFAULT_STAKE);
   const settled = useRef(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const challenge = state.challenge;
@@ -57,6 +62,13 @@ export function ArenaScreen() {
 
   function ringBell() {
     if (!opponent || result) return;
+    const check = canAfford(state.cash, stake);
+    if (!check.ok) {
+      setStakeNote(check.message);
+      return;
+    }
+    lockedStake.current = stake;
+    setStakeNote(null);
     const fighter: Wrestler = {
       ...state.wrestler,
       stats: applyStage(state.wrestler.stats, state.playerAge),
@@ -98,7 +110,8 @@ export function ArenaScreen() {
       result.method === 'time_limit_draw' ? 'draw' : result.winnerId === state.wrestler.id ? 'win' : 'loss';
     const playerElo = state.elo[state.wrestler.id] ?? 1000;
     const opponentElo = state.elo[opponent.id] ?? 1000;
-    const cash = matchPurse(outcome, playerElo, opponentElo);
+    const purse = matchPurse(outcome, playerElo, opponentElo);
+    const cash = stakeSettlement(outcome, lockedStake.current, purse);
     const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
     const titleId = challenge && challenge.opponentId === opponent.id ? challenge.titleId : null;
     const titleName = titleId ? (TITLES.find((title) => title.id === titleId)?.belt ?? null) : null;
@@ -122,7 +135,24 @@ export function ArenaScreen() {
     }.`;
     dispatch({
       type: 'finishMatch',
-      payload: { opponentId: opponent.id, outcome, cash, titleId, seed: result.seed, summary },
+      payload: {
+        opponentId: opponent.id,
+        outcome,
+        cash,
+        titleId,
+        seed: result.seed,
+        summary,
+        finishersLanded: result.events.filter(
+          (event) => event.type === 'finisher' && event.attackerId === state.wrestler.id && !event.escaped,
+        ).length,
+        reversals: result.events.filter(
+          (event) => event.type === 'reversal' && event.defenderId === state.wrestler.id && event.damageToId !== state.wrestler.id,
+        ).length,
+        bigSpots: result.events.filter(
+          (event) => event.bigSpot && event.type === 'standard' && event.attackerId === state.wrestler.id,
+        ).length,
+        stake: lockedStake.current,
+      },
     });
   }, [challenge, dispatch, opponent, pace, result, shown, state.elo, state.record.draws, state.record.losses, state.record.wins, state.wrestler.id, state.wrestler.ringName]);
 
@@ -144,7 +174,9 @@ export function ArenaScreen() {
       <ScrollView style={ui.screen} contentContainerStyle={styles.pad}>
         <Text style={ui.header}>The Arena</Text>
         <View style={[ui.card, styles.faceoff]}>
-          <Text style={ui.label}>{bookedTitle ? bookedTitle.belt : 'Singles'}</Text>
+          <Text style={ui.label}>
+            {state.tournamentEntry ? 'Tournament defence' : bookedTitle ? bookedTitle.belt : 'Singles'}
+          </Text>
           <Text style={styles.versus}>
             <Text style={{ color: alignmentColor(state.wrestler.alignment) }}>{state.wrestler.ringName}</Text>
             <Text style={styles.vs}>  vs  </Text>
@@ -169,13 +201,30 @@ export function ArenaScreen() {
               const selected = id === opponent.id;
               return (
                 <Pressable key={id} onPress={() => dispatch({ type: 'setOpponent', opponentId: id })} style={[styles.opp, selected && styles.oppOn]}>
-                  <Text style={styles.oppName}>{card.ringName}</Text>
-                  <Text style={styles.oppMeta}>Elo {state.elo[id] ?? 0}</Text>
+                  <View style={styles.nameRow}>
+                    <Text style={styles.oppName}>{card.ringName}</Text>
+                    {profileFor(state, id)?.champion ? <TitleBadge size={14} /> : null}
+                  </View>
+                  <Text style={styles.oppMeta}>
+                    Elo {state.elo[id] ?? 0} · {(state.rosterFans[id] ?? 0).toLocaleString('en-US')} fans
+                  </Text>
                 </Pressable>
               );
             })}
           </>
         )}
+        <Text style={[ui.label, styles.section]}>Stake</Text>
+        <View style={styles.stakeRow}>
+          <Pressable style={styles.strategy} onPress={() => setStake((value) => Math.max(MIN_STAKE, value - MIN_STAKE))}>
+            <Text style={styles.strategyText}>−{MIN_STAKE}</Text>
+          </Pressable>
+          <Text style={styles.stakeValue}>{stake} cash</Text>
+          <Pressable style={styles.strategy} onPress={() => setStake((value) => value + MIN_STAKE)}>
+            <Text style={styles.strategyText}>+{MIN_STAKE}</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.detail}>Both sides put this down. The winner takes the other stake.</Text>
+        {stakeNote ? <Text style={styles.stakeNote}>{stakeNote}</Text> : null}
         <Text style={[ui.label, styles.section]}>Strategy</Text>
         <View style={styles.strategies}>
           {STRATEGIES.map((option) => {
@@ -209,12 +258,14 @@ export function ArenaScreen() {
       <ScrollView style={ui.screen} contentContainerStyle={styles.pad}>
         <Text style={ui.header}>{settlement.outcome === 'win' ? 'Winner' : settlement.outcome === 'loss' ? 'Defeat' : 'Draw'}</Text>
         <View style={[ui.card, styles.faceoff]}>
-          <Pressable onPress={() => uiActions.openProfile(state.wrestler.id)}>
+          <Pressable onPress={() => uiActions.openProfile(state.wrestler.id)} style={styles.nameRow}>
             <Text style={[styles.versus, { color: alignmentColor(state.wrestler.alignment) }]}>{state.wrestler.ringName}</Text>
+            {profileFor(state, state.wrestler.id)?.champion ? <TitleBadge /> : null}
           </Pressable>
           <Text style={styles.vs}>vs</Text>
-          <Pressable onPress={() => uiActions.openProfile(opponent.id)}>
+          <Pressable onPress={() => uiActions.openProfile(opponent.id)} style={styles.nameRow}>
             <Text style={[styles.versus, { color: alignmentColor(opponent.alignment) }]}>{opponent.ringName}</Text>
+            {profileFor(state, opponent.id)?.champion ? <TitleBadge /> : null}
           </Pressable>
           <Text style={styles.booked}>
             {settlement.outcome === 'draw'
@@ -224,7 +275,9 @@ export function ArenaScreen() {
                 : `${opponent.ringName} wins.`}
           </Text>
           {settlement.titleName ? <Text style={styles.buff}>New champion: {settlement.titleName}</Text> : null}
-          <Text style={styles.detail}>Purse +{settlement.cash} · Elo {eloDelta >= 0 ? '+' : ''}{eloDelta}</Text>
+          <Text style={styles.detail}>
+            Cash {settlement.cash >= 0 ? '+' : ''}{settlement.cash} · Elo {eloDelta >= 0 ? '+' : ''}{eloDelta}
+          </Text>
           <Text style={styles.detail}>Record {settlement.recordLabel}</Text>
         </View>
         <Text style={[ui.label, styles.section]}>Key spots</Text>
@@ -360,9 +413,13 @@ const styles = StyleSheet.create({
   oppOn: {
     borderBottomColor: colors.gold,
   },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   oppName: { color: colors.text, fontWeight: '700' },
   oppMeta: { color: colors.secondary },
   spot: { color: colors.text, marginBottom: 8, lineHeight: 20 },
+  stakeRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 12 },
+  stakeValue: { color: colors.gold, fontWeight: '800', fontSize: 18 },
+  stakeNote: { color: colors.heel, marginTop: 8, fontWeight: '700' },
   buff: {
     color: colors.gold,
     marginTop: 8,

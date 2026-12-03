@@ -1,3 +1,4 @@
+import { PLAYER_START_FANS } from '../game/fans';
 import { NOVA_LOOK, type WrestlerLook, AVATAR_PRESETS, ATTIRE_OPTIONS, LOOK_COLORS } from '../game/creation';
 import { AGE_FLOOR } from '../game/career';
 import { openingElo } from '../game/elo';
@@ -44,12 +45,18 @@ export function migratePlayerState(raw: unknown): PlayerState | null {
     lastPromoDay: typeof parsed.lastPromoDay === 'string' ? parsed.lastPromoDay : null,
     news: Array.isArray(parsed.news) && parsed.news.length > 0 ? parsed.news : base.news,
     elo,
+    playerFans: typeof parsed.playerFans === 'number' ? Math.max(0, Math.round(parsed.playerFans)) : PLAYER_START_FANS,
+    rosterFans: { ...base.rosterFans, ...numericMap(parsed.rosterFans) },
+    accountId: typeof parsed.accountId === 'string' ? parsed.accountId : '',
+    hallOfFame: Array.isArray(parsed.hallOfFame) ? parsed.hallOfFame : [],
     playerAge: typeof parsed.playerAge === 'number' ? Math.max(AGE_FLOOR, Math.round(parsed.playerAge)) : AGE_FLOOR,
     playerLeague: isLeague(parsed.playerLeague) ? parsed.playerLeague : PLAYER_START_LEAGUE,
     gameDate: typeof parsed.gameDate === 'string' ? parsed.gameDate : localDay(new Date()),
     rosterSeats: mergeSeats(base.rosterSeats, parsed.rosterSeats),
     opponentId: typeof parsed.opponentId === 'string' ? parsed.opponentId : base.opponentId,
     challenge: parsed.challenge ?? null,
+    tournamentEntry: null,
+    tournamentResults: Array.isArray(parsed.tournamentResults) ? parsed.tournamentResults : [],
     lastSettledSeed: typeof parsed.lastSettledSeed === 'number' ? parsed.lastSettledSeed : null,
   };
 }
@@ -81,6 +88,15 @@ function mergeSeats(base: Record<string, Seat>, incoming: Record<string, Seat> |
     if (seat && isLeague(seat.leagueId) && typeof seat.age === 'number') {
       next[id] = { leagueId: seat.leagueId, age: Math.max(AGE_FLOOR, Math.round(seat.age)) };
     }
+  }
+  return next;
+}
+
+function numericMap(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object') return {};
+  const next: Record<string, number> = {};
+  for (const [id, fans] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof fans === 'number') next[id] = Math.max(0, Math.round(fans));
   }
   return next;
 }

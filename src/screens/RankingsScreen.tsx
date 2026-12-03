@@ -3,12 +3,16 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { TitleBadge } from '../components/TitleBadge';
 import { findRosterWrestler } from '../data/roster';
 import { formatGameDate } from '../game/calendar';
 import { LEAGUES, leagueById, membersOf, type LeagueId } from '../game/leagues';
+import { profileFor } from '../game/people';
 import { buildLeaderboard } from '../game/rankings';
 import { TITLES, type TitleId } from '../game/titles';
-import { formatCountdown, nextSundayShow } from '../game/time';
+import { formatCountdown, localDay, nextSundayShow } from '../game/time';
+import { DEFAULT_STAKE } from '../game/stakes';
+import { defenceCount, nextTournament, primaryTitleId, slotsForDay } from '../game/tournaments';
 import type { RootTabParamList } from '../navigation/RootTabs';
 import { usePlayer } from '../state/PlayerContext';
 import { useUi } from '../state/UiContext';
@@ -29,6 +33,10 @@ export function RankingsScreen() {
 
   const show = nextSundayShow(now);
   const league = leagueById(leagueId);
+  const today = localDay(now);
+  const schedule = slotsForDay(today, leagueId);
+  const upcoming = nextTournament(now);
+  const titleForDay = primaryTitleId(leagueId);
   const names: Record<string, string> = { [state.wrestler.id]: state.wrestler.ringName };
   for (const id of Object.keys(state.elo)) {
     if (!names[id]) names[id] = findRosterWrestler(id)?.ringName ?? id;
@@ -53,7 +61,36 @@ export function RankingsScreen() {
         <Text style={ui.label}>{league.show}</Text>
         <Text style={styles.countdown}>{formatCountdown(show, now)}</Text>
         <Text style={styles.bannerSub}>In-game date {formatGameDate(state.gameDate)} · Sundays age the card</Text>
+        <Text style={styles.bannerSub}>
+          Next tournament {upcoming.label} · {formatCountdown(upcoming.starts, now)} · {defenceCount(state.tournamentResults, titleForDay, today)}/3 defences today
+        </Text>
       </View>
+      <Text style={[ui.label, styles.section]}>Today's bells</Text>
+      {schedule.map((slot) => {
+        const played = state.tournamentResults.find((result) => result.id === slot.id);
+        const yours = state.playerLeague === leagueId;
+        return (
+          <View key={slot.id} style={[ui.card, styles.titleCard]}>
+            <Text style={styles.belt}>{slot.label}</Text>
+            <Text style={styles.holder}>{slot.hour}:00 · champion defence</Text>
+            {played ? (
+              <Text style={styles.locked}>Defended</Text>
+            ) : yours ? (
+              <Pressable
+                style={styles.challenge}
+                onPress={() => {
+                  dispatch({ type: 'enterTournament', date: today, slot: slot.slot });
+                  navigation.navigate('Arena');
+                }}
+              >
+                <Text style={styles.challengeText}>Enter · {DEFAULT_STAKE} cash minimum</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.locked}>Another league's card</Text>
+            )}
+          </View>
+        );
+      })}
       <Text style={[ui.header, styles.heading]}>Rankings & PPVs</Text>
       <View style={styles.filters}>
         {LEAGUES.map((entry) => (
@@ -89,7 +126,13 @@ export function RankingsScreen() {
         return (
           <Pressable key={row.id} style={[styles.row, yours && styles.rowYours]} onPress={() => uiActions.openProfile(row.id)}>
             <Text style={styles.rank}>{index + 1}</Text>
-            <Text style={[styles.name, yours && styles.nameYours]}>{row.name}</Text>
+            <View style={styles.nameBlock}>
+              <View style={styles.nameRow}>
+                <Text style={[styles.name, yours && styles.nameYours]}>{row.name}</Text>
+                {profileFor(state, row.id)?.champion ? <TitleBadge size={14} /> : null}
+              </View>
+              <Text style={styles.fans}>{(profileFor(state, row.id)?.fans ?? 0).toLocaleString('en-US')} fans</Text>
+            </View>
             <Text style={styles.elo}>{row.elo}</Text>
           </Pressable>
         );
@@ -125,7 +168,10 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.cardBorder, gap: 10 },
   rowYours: { backgroundColor: colors.card, borderRadius: 10, paddingHorizontal: 8, borderBottomWidth: 0, borderWidth: 1, borderColor: colors.gold, marginVertical: 4 },
   rank: { width: 24, color: colors.secondary, fontWeight: '800' },
-  name: { flex: 1, color: colors.text, fontWeight: '700' },
+  nameBlock: { flex: 1 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { color: colors.text, fontWeight: '700' },
+  fans: { color: colors.secondary, fontSize: 11 },
   nameYours: { color: colors.gold },
   elo: { color: colors.secondary, fontWeight: '800' },
 });

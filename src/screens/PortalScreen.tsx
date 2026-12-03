@@ -5,11 +5,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 
 export function PortalScreen({
-  continuing,
   ringName,
   onEnter,
 }: {
-  continuing: boolean;
   ringName: string | null;
   onEnter: () => void;
 }) {
@@ -26,10 +24,10 @@ export function PortalScreen({
         />
         <Text style={styles.subtitle}>A career told in the booth. Original names. One bell at a time.</Text>
         <Pressable style={styles.button} onPress={onEnter}>
-          <Text style={styles.buttonText}>{continuing ? 'Continue' : 'Enter'}</Text>
+          <Text style={styles.buttonText}>Continue</Text>
         </Pressable>
         <Text style={styles.note}>
-          {continuing && ringName ? `${ringName} is in the locker room.` : 'Create your wrestler to step through.'}
+          {ringName ? `${ringName} is in the locker room.` : 'Create your wrestler to step through.'}
         </Text>
       </LinearGradient>
     </SafeAreaView>

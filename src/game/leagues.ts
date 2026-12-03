@@ -1,3 +1,5 @@
+import { standingScore } from './fans';
+
 export const LEAGUE_IDS = ['apex', 'vanguard', 'heartland', 'yard'] as const;
 
 export type LeagueId = (typeof LEAGUE_IDS)[number];
@@ -43,14 +45,14 @@ export interface Seat {
 
 /**
  * One Sunday of promotion and relegation.
- * Standings are Elo. Across each boundary, the bottom of the higher league
- * swaps with the top of the lower league. Apex has no promotion. The Yard
- * has no relegation. Moves are decided from the standings before any swap,
- * so nobody climbs and falls on the same Sunday.
+ * Standings are Elo plus fans / 50. Across each boundary, the bottom of the
+ * higher league swaps with the top of the lower league. Apex has no promotion.
+ * The Yard has no relegation. Moves are decided before any swap.
  */
 export function promoteAndRelegate(
   seats: Record<string, Seat>,
   elo: Record<string, number>,
+  fans: Record<string, number>,
   playerId: string,
   playerLeague: LeagueId,
 ): { seats: Record<string, Seat>; playerLeague: LeagueId; moves: { id: string; from: LeagueId; to: LeagueId }[] } {
@@ -65,8 +67,8 @@ export function promoteAndRelegate(
     const upperIds = membersOf(upper, seats, playerId, playerLeague);
     const lowerIds = membersOf(lower, seats, playerId, playerLeague);
     if (upperIds.length < 2 || lowerIds.length < 2) continue;
-    const down = byElo(upperIds, elo)[upperIds.length - 1];
-    const up = byElo(lowerIds, elo)[0];
+    const down = byStanding(upperIds, elo, fans)[upperIds.length - 1];
+    const up = byStanding(lowerIds, elo, fans)[0];
     if (!down || !up || down === up || planned.has(down) || planned.has(up)) continue;
     planned.set(down, lower);
     planned.set(up, upper);
@@ -96,6 +98,8 @@ export function membersOf(
   return ids;
 }
 
-function byElo(ids: string[], elo: Record<string, number>): string[] {
-  return [...ids].sort((a, b) => (elo[b] ?? 0) - (elo[a] ?? 0) || a.localeCompare(b));
+function byStanding(ids: string[], elo: Record<string, number>, fans: Record<string, number>): string[] {
+  return [...ids].sort(
+    (a, b) => standingScore(elo[b] ?? 0, fans[b] ?? 0) - standingScore(elo[a] ?? 0, fans[a] ?? 0) || a.localeCompare(b),
+  );
 }
