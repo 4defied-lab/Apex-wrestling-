@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useReducer, useState, type ReactNode } from 'react';
 
+import { accountFromCareer, linkAccount } from '../account/linkAccount';
+import { localAccountRepository } from '../account/LocalAccountRepository';
 import { localDay } from '../game/time';
 import { createInitialState } from './initialState';
 import { playerReducer } from './playerReducer';
@@ -20,10 +22,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    loadPlayerState().then((saved) => {
+    Promise.all([loadPlayerState(), localAccountRepository.load()]).then(([saved, account]) => {
       if (cancelled) return;
-      if (saved) dispatch({ type: 'hydrate', state: saved });
-      dispatch({ type: 'syncCalendar', today: localDay(new Date()) });
+      const linked = linkAccount(account, saved);
+      void localAccountRepository.save(linked.account);
+      if (linked.career) dispatch({ type: 'hydrate', state: linked.career });
+      else if (linked.account.id) {
+        dispatch({
+          type: 'hydrate',
+          state: { ...createInitialState(), accountId: linked.account.id, hallOfFame: linked.account.hallOfFame },
+        });
+      }
+      dispatch({ type: 'syncCalendar', today: localDay(new Date()), nowMs: Date.now() });
       setReady(true);
     });
     return () => {
@@ -34,12 +44,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     void savePlayerState(state);
+    if (state.accountId) void localAccountRepository.save(accountFromCareer(state));
   }, [ready, state]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       dispatch({ type: 'syncEnergy', now: Date.now() });
-      dispatch({ type: 'syncCalendar', today: localDay(new Date()) });
+      dispatch({ type: 'syncCalendar', today: localDay(new Date()), nowMs: Date.now() });
     }, 20000);
     return () => clearInterval(timer);
   }, []);

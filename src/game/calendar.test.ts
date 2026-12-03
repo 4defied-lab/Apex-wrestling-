@@ -54,6 +54,7 @@ function clockFrom(state: ReturnType<typeof createInitialState>) {
     playerLeague: state.playerLeague,
     seats: state.rosterSeats,
     elo: state.elo,
+    fans: { ...state.rosterFans, [state.wrestler.id]: state.playerFans },
     titleHolders: state.titleHolders,
     playerId: state.wrestler.id,
   };

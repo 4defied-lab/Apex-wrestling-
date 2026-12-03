@@ -65,6 +65,7 @@ describe('player reducer', () => {
     });
     expect(next.record).toEqual({ wins: 1, losses: 0, draws: 0 });
     expect(next.cash).toBe(start.cash + 900);
+    expect(next.playerFans).toBeGreaterThan(withBuff.playerFans);
     expect(next.promoBuff).toBeNull();
     expect(next.elo[next.wrestler.id]).toBeGreaterThan(beforePlayer);
     expect(next.elo[opponentId]).toBeLessThan(beforeOpponent);

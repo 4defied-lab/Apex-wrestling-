@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { TitleBadge } from '../components/TitleBadge';
+
 import { Avatar } from '../components/Avatar';
 import { StatBar } from '../components/StatBar';
 import { careerStage } from '../game/career';
 import { leagueById } from '../game/leagues';
-import { rosterIdsInLeague } from '../game/people';
+import { profileFor, rosterIdsInLeague } from '../game/people';
 import { findRosterWrestler } from '../data/roster';
 import { usePlayer } from '../state/PlayerContext';
 import { useUi } from '../state/UiContext';
@@ -19,11 +21,12 @@ const STRATEGY_LABEL = {
 } as const;
 
 export function LockerRoomScreen() {
-  const { state } = usePlayer();
+  const { state, dispatch } = usePlayer();
   const uiActions = useUi();
   const { wrestler, record, news } = state;
   const mates = rosterIdsInLeague(state, state.playerLeague);
   const [equipped, setEquipped] = useState<string | null>(null);
+  const [confirmRetire, setConfirmRetire] = useState(false);
   const alignmentColor = wrestler.alignment === 'face' ? colors.face : colors.heel;
   return (
     <View style={ui.screen}>
@@ -48,9 +51,28 @@ export function LockerRoomScreen() {
             </Text>
           </View>
         </Pressable>
-        <Pressable onPress={uiActions.openCreator}>
-          <Text style={styles.recast}>Recast wrestler</Text>
-        </Pressable>
+        {confirmRetire ? (
+          <View style={styles.retireBox}>
+            <Text style={styles.retireCopy}>Retire {wrestler.ringName}? They move to the Hall of Fame. This cannot be undone.</Text>
+            <View style={styles.retireActions}>
+              <Pressable onPress={() => setConfirmRetire(false)}>
+                <Text style={styles.mateNick}>Keep going</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  dispatch({ type: 'retireWrestler', retiredOn: new Date().toISOString().slice(0, 10) });
+                  setConfirmRetire(false);
+                }}
+              >
+                <Text style={styles.retireYes}>Retire</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <Pressable onPress={() => setConfirmRetire(true)}>
+            <Text style={styles.recast}>Retire wrestler</Text>
+          </Pressable>
+        )}
 
         <Text style={[ui.label, styles.section]}>Stats</Text>
         <View style={ui.card}>
@@ -83,11 +105,23 @@ export function LockerRoomScreen() {
           if (!wrestlerCard) return null;
           return (
             <Pressable key={id} style={styles.mate} onPress={() => uiActions.openProfile(id)}>
-              <Text style={styles.mateName}>{wrestlerCard.ringName}</Text>
-              <Text style={styles.mateNick}>{wrestlerCard.nickname}</Text>
+              <View style={styles.mateNameRow}>
+                <Text style={styles.mateName}>{wrestlerCard.ringName}</Text>
+                {profileFor(state, id)?.champion ? <TitleBadge size={14} /> : null}
+              </View>
+              <Text style={styles.mateNick}>
+                {wrestlerCard.nickname} · {(state.rosterFans[id] ?? 0).toLocaleString('en-US')} fans
+              </Text>
             </Pressable>
           );
         })}
+        {state.hallOfFame.length > 0 ? <Text style={[ui.label, styles.section]}>Hall of Fame</Text> : null}
+        {state.hallOfFame.map((entry) => (
+          <Pressable key={entry.id} style={styles.mate} onPress={() => uiActions.openProfile(entry.id)}>
+            <Text style={styles.mateName}>{entry.ringName}</Text>
+            <Text style={styles.mateNick}>Retired {entry.retiredOn}</Text>
+          </Pressable>
+        ))}
       </ScrollView>
 
       <View style={styles.ticker}>
@@ -172,7 +206,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.cardBorder,
   },
+  mateNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   mateName: { color: colors.text, fontWeight: '700' },
+  retireBox: { marginTop: 10, gap: 8 },
+  retireCopy: { color: colors.secondary, lineHeight: 18 },
+  retireActions: { flexDirection: 'row', gap: 16 },
+  retireYes: { color: colors.heel, fontWeight: '800' },
   mateNick: { color: colors.secondary, fontSize: 12 },
   section: {
     marginTop: 16,

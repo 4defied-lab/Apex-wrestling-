@@ -40,7 +40,6 @@ export default function App() {
 function Gate() {
   const { ready, state } = usePlayer();
   const [entered, setEntered] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
 
   if (!ready) {
@@ -55,19 +54,18 @@ function Gate() {
   if (!entered) {
     return (
       <PortalScreen
-        continuing={state.hasCreated}
         ringName={state.hasCreated ? state.wrestler.ringName : null}
         onEnter={() => setEntered(true)}
       />
     );
   }
 
-  if (!state.hasCreated || creating) {
-    return <CreateWrestlerScreen allowCancel={state.hasCreated} onDone={() => setCreating(false)} />;
+  if (!state.hasCreated) {
+    return <CreateWrestlerScreen allowCancel={false} onDone={() => undefined} />;
   }
 
   return (
-    <UiContext.Provider value={{ openProfile: setProfileId, openCreator: () => setCreating(true) }}>
+    <UiContext.Provider value={{ openProfile: setProfileId, openCreator: () => undefined }}>
       <NavigationContainer theme={navigationTheme}>
         <SafeAreaView style={styles.safe} edges={['top']}>
           <Hud />

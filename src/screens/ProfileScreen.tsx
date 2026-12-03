@@ -2,6 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '../components/Avatar';
 import { StatBar } from '../components/StatBar';
+import { TitleBadge } from '../components/TitleBadge';
 import { stageNote } from '../game/career';
 import { profileFor } from '../game/people';
 import { usePlayer } from '../state/PlayerContext';
@@ -31,7 +32,10 @@ export function ProfileScreen({ wrestlerId, onClose }: { wrestlerId: string; onC
         <View style={[ui.card, styles.hero]}>
           <Avatar ringName={profile.ringName} alignment={profile.alignment} look={profile.look} size={96} />
           <View style={styles.identity}>
-            <Text style={styles.name}>{profile.ringName}</Text>
+            <View style={styles.nameRow}>
+              <Text style={styles.name}>{profile.ringName}</Text>
+              {profile.champion ? <TitleBadge /> : null}
+            </View>
             <Text style={styles.nick}>{profile.nickname}</Text>
             <View style={styles.badgeRow}>
               <View style={[styles.badge, { backgroundColor: alignmentColor }]}>
@@ -47,6 +51,7 @@ export function ProfileScreen({ wrestlerId, onClose }: { wrestlerId: string; onC
         <View style={styles.facts}>
           <Fact label="Record" value={`${profile.record.wins}-${profile.record.losses}-${profile.record.draws}`} />
           <Fact label="Elo" value={String(profile.elo)} />
+          <Fact label="Fans" value={profile.fans.toLocaleString('en-US')} />
         </View>
         <View style={ui.card}>
           <StatBar label="Power" value={profile.stats.power} />
@@ -87,7 +92,8 @@ const styles = StyleSheet.create({
   missing: { color: colors.secondary, padding: 16 },
   hero: { flexDirection: 'row', gap: 14, alignItems: 'center' },
   identity: { flex: 1 },
-  name: { color: colors.text, fontSize: 24, fontWeight: '800' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  name: { color: colors.text, fontSize: 24, fontWeight: '800', flexShrink: 1 },
   nick: { color: colors.secondary, marginTop: 2 },
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
   badge: { borderRadius: 99, paddingHorizontal: 10, paddingVertical: 3 },

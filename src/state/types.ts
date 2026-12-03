@@ -1,3 +1,4 @@
+import type { HallOfFameEntry } from '../account/AccountRepository';
 import type { Strategy, StatBuffs, Wrestler } from '../engine/matchEngine';
 import type { WrestlerLook } from '../game/creation';
 import type { LeagueId, Seat } from '../game/leagues';
@@ -47,9 +48,36 @@ export interface PlayerState {
   lastPromoDay: string | null;
   news: NewsItem[];
   elo: Record<string, number>;
+  playerFans: number;
+  rosterFans: Record<string, number>;
+  accountId: string;
+  hallOfFame: HallOfFameEntry[];
   opponentId: string;
   challenge: Challenge | null;
+  tournamentEntry: TournamentEntry | null;
+  tournamentResults: TournamentResult[];
   lastSettledSeed: number | null;
+}
+
+export type TournamentSlotId = 'morning' | 'afternoon' | 'evening';
+
+export interface TournamentResult {
+  id: string;
+  date: string;
+  leagueId: LeagueId;
+  slot: TournamentSlotId;
+  titleId: TitleId;
+  championId: string;
+  challengerId: string;
+  winnerId: string;
+  stake: number;
+}
+
+export interface TournamentEntry {
+  date: string;
+  slot: TournamentSlotId;
+  titleId: TitleId;
+  championId: string;
 }
 
 export interface FinishPayload {
@@ -59,6 +87,10 @@ export interface FinishPayload {
   titleId: TitleId | null;
   seed: number;
   summary: string;
+  finishersLanded?: number;
+  reversals?: number;
+  bigSpots?: number;
+  stake?: number;
 }
 
 export type PlayerAction =
@@ -72,5 +104,7 @@ export type PlayerAction =
   | { type: 'clearChallenge' }
   | { type: 'submitPromo'; day: string; promo: PromoBuffState }
   | { type: 'createWrestler'; wrestler: Wrestler; look: WrestlerLook; age: number; newsId: string }
-  | { type: 'syncCalendar'; today: string }
+  | { type: 'syncCalendar'; today: string; nowMs?: number }
+  | { type: 'retireWrestler'; retiredOn: string }
+  | { type: 'enterTournament'; date: string; slot: TournamentSlotId }
   | { type: 'finishMatch'; payload: FinishPayload };
