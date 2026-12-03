@@ -109,4 +109,22 @@ describe('player reducer', () => {
     });
     expect(crowned.titleHolders['apex-crown']).toBe(crowned.wrestler.id);
   });
+
+  it('clamps a created wrestler to age 18 and ages the card on Sunday', () => {
+    const start = createInitialState(1_700_000_000_000);
+    start.gameDate = '2026-12-05';
+    const created = playerReducer(start, {
+      type: 'createWrestler',
+      wrestler: start.wrestler,
+      look: start.look,
+      age: 16,
+      newsId: 'debut',
+    });
+    expect(created.playerAge).toBe(18);
+    const sunday = playerReducer(created, { type: 'syncCalendar', today: '2026-12-06' });
+    expect(sunday.playerAge).toBe(19);
+    expect(sunday.gameDate).toBe('2026-12-06');
+    const sameDay = playerReducer(sunday, { type: 'syncCalendar', today: '2026-12-06' });
+    expect(sameDay).toBe(sunday);
+  });
 });

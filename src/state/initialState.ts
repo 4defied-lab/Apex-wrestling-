@@ -1,7 +1,12 @@
 import type { Wrestler } from '../engine/matchEngine';
+import { ROSTER_ASSIGNMENTS } from '../data/assignments';
+import { openingRecordFor } from '../data/records';
 import { ROSTER } from '../data/roster';
+import { NOVA_LOOK } from '../game/creation';
 import { openingElo } from '../game/elo';
+import { PLAYER_START_LEAGUE, type Seat } from '../game/leagues';
 import { TITLES, type TitleId } from '../game/titles';
+import { localDay } from '../game/time';
 import type { PlayerState } from './types';
 
 export const PLAYER_WRESTLER: Wrestler = {
@@ -28,11 +33,28 @@ export function createInitialState(now = Date.now()): PlayerState {
   }
   return {
     wrestler: { ...PLAYER_WRESTLER, stats: { ...PLAYER_WRESTLER.stats } },
+    look: { ...NOVA_LOOK },
+    hasCreated: false,
+    playerAge: 18,
+    playerLeague: PLAYER_START_LEAGUE,
+    gameDate: localDay(new Date(now)),
+    rosterSeats: Object.fromEntries(
+      ROSTER.map((wrestler) => {
+        const assigned = ROSTER_ASSIGNMENTS[wrestler.id] ?? { leagueId: 'yard' as const, age: 18 };
+        return [wrestler.id, { ...assigned }];
+      }),
+    ) as Record<string, Seat>,
     energy: 85,
     energyUpdatedAt: now,
     cash: 15400,
     tokens: 45,
     record: { wins: 0, losses: 0, draws: 0 },
+    rosterRecords: Object.fromEntries(
+      ROSTER.map((wrestler) => {
+        const leagueId = ROSTER_ASSIGNMENTS[wrestler.id]?.leagueId ?? 'yard';
+        return [wrestler.id, openingRecordFor(wrestler.id, leagueId)];
+      }),
+    ),
     titleHolders,
     promoBuff: null,
     lastPromoDay: null,
@@ -42,7 +64,7 @@ export function createInitialState(now = Date.now()): PlayerState {
       { id: 'seed-clear', text: 'Dirt Sheet: Nova Quell is cleared to work the Arena.' },
     ],
     elo,
-    opponentId: 'kaden-vortex',
+    opponentId: 'willa-trent',
     challenge: null,
     lastSettledSeed: null,
   };
