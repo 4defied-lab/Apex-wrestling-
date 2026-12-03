@@ -128,18 +128,24 @@ export const MATCH_BALANCE = {
   forcedCoverHealth: 8,
   normalCoverChance: 0.72,
   signatureCoverChance: 0.88,
-  /** Brawl > flyer > counter > brawl. Applied to the attacker's damage. */
-  strategyEdgeMultiplier: 1.15,
+  /** Brawl > flyer > counter > brawl. Kept small so equal-stat matchups stay near 60%. */
+  strategyEdgeMultiplier: 1.03,
   /** Extra momentum on a hit when the attacker's strategy has the edge. */
-  edgeMomentumBonus: 2,
+  edgeMomentumBonus: 1,
   /** Attacker with the edge is slightly harder to reverse. */
-  edgeReversalSuppression: 0.03,
+  edgeReversalSuppression: 0.01,
   /** Defender whose strategy beats the attacker reverses more often. */
-  edgeReversalBonus: 0.05,
-  /** Technical counter with the matchup: the specialist reversal bump. */
-  counterEdgeReversalBonus: 0.1,
-  /** A small reversal habit even when the counter does not have the matchup. */
-  counterFlatReversalBonus: 0.01,
+  edgeReversalBonus: 0.012,
+  /** Technical counter with the matchup: a modest specialist bump, not a lock. */
+  counterEdgeReversalBonus: 0.006,
+  /** No free reversal bonus outside the matchup, so flyers can still beat counters. */
+  counterFlatReversalBonus: 0,
+  /** Flyers' own aerials and finishers hit harder. This is craft, separate from the triangle. */
+  flyerCraftMultiplier: 1.14,
+  /** Who initiates: agility and momentum tilt, the roll keeps a 50-point gap from owning the match. */
+  initiativeAgility: 0.07,
+  initiativeMomentum: 0.06,
+  initiativeRoll: 64,
   minReversal: 0.03,
   maxReversal: 0.42,
   comebackHealth: 34,
@@ -153,7 +159,7 @@ export const MATCH_BALANCE = {
   /** Hit momentum is multiplied by 1 + micSkill / this. */
   micMomentumDivisor: 240,
   hitMomentumDrain: 5,
-  submissionMomentumDrain: 6,
+  submissionMomentumDrain: 3,
   missMomentumLoss: 7,
   missMomentumGain: 3,
   reversalMomentumLoss: 12,
@@ -189,11 +195,11 @@ export const MOVES: readonly Move[] = [
   { name: 'Switchback Scoop', category: 'grapple', min: 10, max: 15, risk: 0.1 },
   { name: 'Dockside Driver', category: 'grapple', min: 11, max: 16, risk: 0.13 },
   { name: 'Beartrap Powerslam', category: 'grapple', min: 10, max: 15, risk: 0.11 },
-  { name: 'Springboard Cutter', category: 'aerial', min: 13, max: 18, risk: 0.26 },
-  { name: 'Corkscrew Crossbody', category: 'aerial', min: 12, max: 17, risk: 0.24 },
-  { name: 'Moonsault Press', category: 'aerial', min: 13, max: 19, risk: 0.28 },
-  { name: 'Ropewalk Knee', category: 'aerial', min: 12, max: 17, risk: 0.23 },
-  { name: 'Phoenix Dive', category: 'aerial', min: 11, max: 17, risk: 0.22 },
+  { name: 'Springboard Cutter', category: 'aerial', min: 14, max: 19, risk: 0.18 },
+  { name: 'Corkscrew Crossbody', category: 'aerial', min: 13, max: 18, risk: 0.16 },
+  { name: 'Moonsault Press', category: 'aerial', min: 14, max: 20, risk: 0.2 },
+  { name: 'Ropewalk Knee', category: 'aerial', min: 13, max: 18, risk: 0.15 },
+  { name: 'Phoenix Dive', category: 'aerial', min: 12, max: 18, risk: 0.14 },
   { name: 'Ink Spiral Lock', category: 'submission', min: 8, max: 12, risk: 0.07 },
   { name: 'Calf Compass', category: 'submission', min: 7, max: 12, risk: 0.06 },
   { name: 'Overhead Wrist Clutch', category: 'submission', min: 8, max: 13, risk: 0.08 },
@@ -364,13 +370,16 @@ function playFinisher(
     };
   }
 
-  const offense = attacker.stats[styleStat(attacker.wrestler.strategy)];
+  const offenseStat = styleStat(attacker.wrestler.strategy);
+  const offense = attacker.stats[offenseStat];
+  const craftCategory: MoveCategory =
+    offenseStat === 'agility' ? 'aerial' : offenseStat === 'technique' ? 'submission' : 'grapple';
   const damage = rollDamage(
     20,
     30,
     offense,
     defender.stats.technique,
-    hasEdge ? MATCH_BALANCE.strategyEdgeMultiplier : 1,
+    (hasEdge ? MATCH_BALANCE.strategyEdgeMultiplier : 1) * craftMultiplier(attacker, craftCategory),
     rng,
     1,
   );
@@ -409,7 +418,10 @@ function playNamedMove(
     typeOnHit: 'standard',
     bigSpotOnHit: true,
     reversalScale: MATCH_BALANCE.signatureReversalScale,
-    damageMultiplier: MATCH_BALANCE.signatureDamageMultiplier * (hasEdge ? MATCH_BALANCE.strategyEdgeMultiplier : 1),
+    damageMultiplier:
+      MATCH_BALANCE.signatureDamageMultiplier *
+      (hasEdge ? MATCH_BALANCE.strategyEdgeMultiplier : 1) *
+      craftMultiplier(attacker, move.category),
     hitText: signatureText(attacker, defender, turn, comeback),
     coverChance: MATCH_BALANCE.signatureCoverChance,
     moveCategory: kind,
@@ -430,7 +442,7 @@ function playStandardMove(
     typeOnHit: 'standard',
     bigSpotOnHit: comeback,
     reversalScale: 1,
-    damageMultiplier: hasEdge ? MATCH_BALANCE.strategyEdgeMultiplier : 1,
+    damageMultiplier: (hasEdge ? MATCH_BALANCE.strategyEdgeMultiplier : 1) * craftMultiplier(attacker, move.category),
     hitText: hitText(attacker, defender, move.name, turn, comeback),
     coverChance: MATCH_BALANCE.normalCoverChance,
     moveCategory: move.category,
@@ -595,7 +607,9 @@ function chooseAttacker(
   // The random term is wide on purpose: agility and momentum tilt pace,
   // but one wrestler should not take every exchange.
   const score = (fighter: FighterState) =>
-    fighter.stats.agility * 0.16 + fighter.momentum * 0.15 + rng() * 48;
+    fighter.stats.agility * MATCH_BALANCE.initiativeAgility +
+    fighter.momentum * MATCH_BALANCE.initiativeMomentum +
+    rng() * MATCH_BALANCE.initiativeRoll;
   const redScore = score(red);
   const blueScore = score(blue);
   if (redScore === blueScore) {
@@ -637,14 +651,14 @@ function finisherEscapeChance(attacker: FighterState, defender: FighterState): n
   const offense = attacker.stats[styleStat(attacker.wrestler.strategy)];
   let chance = 0.14 + (defender.stats.technique - offense) / 280;
   if (strategyBeats(defender.wrestler.strategy, attacker.wrestler.strategy)) {
-    chance += defender.wrestler.strategy === 'technical_counter' ? 0.14 : 0.06;
+    chance += defender.wrestler.strategy === 'technical_counter' ? 0.02 : 0.015;
   }
   return clamp(chance, 0.06, 0.5);
 }
 
 function missChance(risk: number, agility: number, hasEdge: boolean): number {
-  let chance = risk * (1.05 - agility / 160);
-  if (hasEdge) chance *= 0.8;
+  let chance = risk * (1.02 - agility / 260);
+  if (hasEdge) chance *= 0.94;
   return clamp(chance, 0.02, 0.45);
 }
 
@@ -700,6 +714,13 @@ function kickoutChance(fallen: FighterState, finisher: boolean): number {
     fallen.momentum / 800;
   if (finisher) chance -= MATCH_BALANCE.finisherKickoutPenalty;
   return clamp(chance, 0.06, 0.9);
+}
+
+function craftMultiplier(attacker: FighterState, category: MoveCategory): number {
+  if (attacker.wrestler.strategy === 'high_risk_flyer' && category === 'aerial') {
+    return MATCH_BALANCE.flyerCraftMultiplier;
+  }
+  return 1;
 }
 
 function categoryStat(category: MoveCategory): StatKey {

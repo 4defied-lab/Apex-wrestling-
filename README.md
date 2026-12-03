@@ -11,25 +11,27 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with **Expo Go** (SDK 58) on your phone, or press `w` for web. The app opens on a single broadcast screen: Kaden Vortex versus Malachai Graves, seed `20261202`, with every play-by-play line coloured by what happened.
+Scan the QR code with **Expo Go** (SDK 58). The app opens on the Locker Room, with The Gym, The Arena, and Rankings along the bottom. In the Arena, play-by-play uses the broadcast colours:
 
 - Dark grey — ordinary strike, grapple, miss, or the opening bell
 - Gold — reversal, kickout, signature, or other big spot
-- Crimson — finisher or pinfall
+- Crimson banner — finisher or pinfall
 
 ## Layout
 
 ```
-App.tsx                 Placeholder broadcast. Runs one seeded sample match.
-index.ts                Expo entry.
+App.tsx                     Navigation shell, pinned HUD, player provider.
+src/navigation/RootTabs.tsx Bottom tabs: Locker Room, The Gym, The Arena, Rankings.
+src/screens/                The four tabs.
+src/components/             HUD, avatar, stat bars.
+src/state/                  Player context, reducer, AsyncStorage.
+src/game/                   Elo, energy, promo evaluator, titles, Sunday show clock.
 src/engine/matchEngine.ts   Pure TypeScript match simulation.
-src/data/roster.ts      Original sample roster.
-src/theme/colors.ts     Broadcast palette.
-src/screens/            Reserved for the next UI pass.
-src/components/         Reserved for the next UI pass.
+src/data/roster.ts          Original roster.
+src/theme/                  Broadcast palette.
 ```
 
-Navigation, haptics, gradients, icons, and on-device storage are installed and ready. They are not wired into screens yet.
+The HUD stays pinned on every tab: energy, cash, cosmetic tokens, and a gold belt badge once you hold a title. Career state is kept on device.
 
 ## How the engine works
 
@@ -41,9 +43,9 @@ Each wrestler has a ring name, nickname, face or heel alignment, four stats from
 - `technical_counter` — submissions, keyed off Technique, and better at reversals
 - `high_risk_flyer` — aerials, keyed off Agility, bigger swings and more misses
 
-Strategy is a triangle. Brawl beats flyer, flyer beats counter, counter beats brawl. The side with the matchup deals **15% more damage**, builds a little more momentum, and is harder to reverse. A technical counter who has the matchup reverses much more often.
+Strategy is a triangle. Brawl beats flyer, flyer beats counter, counter beats brawl. The side with the matchup gets a small damage bump (about 3%), a little extra momentum, and a slight reversal edge. That edge is deliberately narrow: with equal stats the advantaged strategy wins roughly 60–65% of decisive matches. Flyers also hit harder with their own aerials, which is craft rather than the triangle.
 
-A turn goes to whoever scores higher on agility + momentum + a seeded roll. Health and momentum stay inside 0–100.
+A turn goes to whoever scores higher on a light agility and momentum tilt plus a wide seeded roll, so a big agility gap changes pace without owning every exchange. A 50-point gap in any single stat is meaningful, and none of the four stats runs away with the match. Health and momentum stay inside 0–100.
 
 - **Mic Skill** sets the opening pop, multiplies momentum gained, raises kickout odds, and feeds comeback chance. A hurt wrestler with the crowd behind them can catch a hope spot and suddenly be in finisher range.
 - **Signature** becomes available at 55 momentum, twice per match.
@@ -53,6 +55,8 @@ A turn goes to whoever scores higher on agility + momentum + a seeded roll. Heal
 - The **time limit** is 40 turns. No fall by then and the match is a draw. Most bouts end earlier; a stalemate can go the distance.
 
 The numbers behind those rules are `MATCH_BALANCE` in `src/engine/matchEngine.ts`. Move pools and per-strategy weights sit next to it.
+
+Training in The Gym costs 10 energy and adds 1 to a stat, capped at 100. Energy comes back one point every three minutes. The Promo Booth runs once per local day through `evaluatePromo()`, which is async so a real model can replace the mock later. A promo buff applies to the next match, then it is gone. Arena results update the record, cash, Elo, and the Dirt Sheet. Rankings lists three original titles and the next Sunday show at 7:00pm local time.
 
 ## Checks
 

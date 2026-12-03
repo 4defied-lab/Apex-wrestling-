@@ -40,18 +40,19 @@ function tally(a: Wrestler, b: Wrestler, matches: number): { aWins: number; bWin
   return { aWins, bWins, draws };
 }
 
-function expectEdge(
+function expectBand(
   wins: number,
   losses: number,
   draws: number,
   label: string,
-  minDecisiveShare: number,
+  minShare: number,
+  maxShare: number,
 ): void {
   const decisive = wins + losses;
   const share = decisive === 0 ? 0 : wins / decisive;
-  if (wins <= losses || share < minDecisiveShare) {
+  if (share < minShare || share > maxShare) {
     throw new Error(
-      `${label}: wins ${wins}, losses ${losses}, draws ${draws}, decisive share ${share.toFixed(3)} (need > ${minDecisiveShare})`,
+      `${label}: wins ${wins}, losses ${losses}, draws ${draws}, decisive share ${share.toFixed(3)} (need ${minShare}–${maxShare})`,
     );
   }
 }
@@ -218,11 +219,11 @@ describe('match engine', () => {
       strategy: 'aggressive_brawl',
     });
     const { aWins, bWins, draws } = tally(strong, weak, 200);
-    expectEdge(aWins, bWins, draws, 'strong vs weak', 0.8);
+    expectBand(aWins, bWins, draws, 'strong vs weak', 0.8, 1);
     expect(aWins / 200).toBeGreaterThan(0.75);
   });
 
-  it('lets strategy matchups swing win rate when stats are equal', () => {
+  it('keeps equal-stat strategy matchups inside a narrow edge', () => {
     const matches = 400;
     const pair = (strategy: Strategy, id: string) =>
       wrestler({
@@ -237,25 +238,20 @@ describe('match engine', () => {
       pair('high_risk_flyer', 'flyer'),
       matches,
     );
-    expectEdge(
-      brawlOverFlyer.aWins,
-      brawlOverFlyer.bWins,
-      brawlOverFlyer.draws,
-      'brawl vs flyer',
-      0.56,
-    );
+    expectBand(brawlOverFlyer.aWins, brawlOverFlyer.bWins, brawlOverFlyer.draws, 'brawl vs flyer', 0.57, 0.66);
 
     const flyerOverCounter = tally(
       pair('high_risk_flyer', 'flyer-b'),
       pair('technical_counter', 'counter'),
       matches,
     );
-    expectEdge(
+    expectBand(
       flyerOverCounter.aWins,
       flyerOverCounter.bWins,
       flyerOverCounter.draws,
       'flyer vs counter',
-      0.56,
+      0.57,
+      0.66,
     );
 
     const counterOverBrawl = tally(
@@ -263,30 +259,33 @@ describe('match engine', () => {
       pair('aggressive_brawl', 'brawl-b'),
       matches,
     );
-    expectEdge(
+    expectBand(
       counterOverBrawl.aWins,
       counterOverBrawl.bWins,
       counterOverBrawl.draws,
       'counter vs brawl',
-      0.56,
+      0.57,
+      0.66,
     );
   });
 
-  it('makes mic skill change who wins when the body stats match', () => {
-    const voice = wrestler({
-      id: 'voice',
-      ringName: 'Voice',
-      stats: { power: 74, agility: 74, technique: 74, micSkill: 96 },
-      strategy: 'aggressive_brawl',
-    });
-    const quiet = wrestler({
-      id: 'quiet',
-      ringName: 'Quiet',
-      stats: { power: 74, agility: 74, technique: 74, micSkill: 12 },
-      strategy: 'aggressive_brawl',
-    });
-    const { aWins, bWins, draws } = tally(voice, quiet, 300);
-    expectEdge(aWins, bWins, draws, 'mic skill', 0.58);
+  it('gives a 50-point gap in each stat a comparable win rate', () => {
+    const base = { power: 70, agility: 70, technique: 70, micSkill: 70 };
+    const stats = ['power', 'agility', 'technique', 'micSkill'] as const;
+    for (const stat of stats) {
+      const higher = wrestler({
+        id: `${stat}-high`,
+        ringName: `${stat} high`,
+        stats: { ...base, [stat]: 90 },
+      });
+      const lower = wrestler({
+        id: `${stat}-low`,
+        ringName: `${stat} low`,
+        stats: { ...base, [stat]: 40 },
+      });
+      const { aWins, bWins, draws } = tally(higher, lower, 300);
+      expectBand(aWins, bWins, draws, `${stat} 90 vs 40`, 0.62, 0.78);
+    }
   });
 
   it('treats promo buffs as a real in-match advantage', () => {
@@ -302,7 +301,7 @@ describe('match engine', () => {
     });
     const plain = wrestler({ id: 'plain', ringName: 'Plain', ...base });
     const { aWins, bWins, draws } = tally(boosted, plain, 200);
-    expectEdge(aWins, bWins, draws, 'promo buffs', 0.62);
+    expectBand(aWins, bWins, draws, 'promo buffs', 0.62, 1);
   });
 
   it('encodes the strategy triangle', () => {
