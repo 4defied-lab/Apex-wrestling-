@@ -115,6 +115,10 @@ export const VESPER_QUINN: Wrestler = {
   strategy: 'high_risk_flyer',
 };
 
+export function findRosterWrestler(id: string): Wrestler | undefined {
+  return ROSTER.find((wrestler) => wrestler.id === id);
+}
+
 export const ROSTER: readonly Wrestler[] = [
   KADEN_VORTEX,
   MALACHAI_GRAVES,
