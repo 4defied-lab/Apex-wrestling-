@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
 import { findRosterWrestler } from '../data/roster';
+import { applyStage } from '../game/career';
+import { nextElo } from '../game/elo';
+import { leagueById } from '../game/leagues';
+import { rosterIdsInLeague } from '../game/people';
+import { keySpotLines } from '../game/rankings';
 import { matchPurse } from '../game/rewards';
 import { TITLES } from '../game/titles';
 import { simulateMatch, type MatchEvent, type MatchResult, type Strategy, type Wrestler } from '../engine/matchEngine';
 import { usePlayer } from '../state/PlayerContext';
+import { useUi } from '../state/UiContext';
 import { cardBorderWidth, colors } from '../theme/colors';
 import { ui } from '../theme/ui';
 
@@ -17,12 +23,23 @@ const STRATEGIES: { id: Strategy; label: string }[] = [
 
 type Pace = 'drip' | 'instant';
 
+interface Settlement {
+  outcome: 'win' | 'loss' | 'draw';
+  cash: number;
+  eloBefore: number;
+  eloAfter: number;
+  spots: string[];
+  titleName: string | null;
+  recordLabel: string;
+}
+
 export function ArenaScreen() {
   const { state, dispatch } = usePlayer();
+  const uiActions = useUi();
   const [pace, setPace] = useState<Pace>('drip');
   const [result, setResult] = useState<MatchResult | null>(null);
   const [shown, setShown] = useState(0);
-  const [booked, setBooked] = useState<string | null>(null);
+  const [settlement, setSettlement] = useState<Settlement | null>(null);
   const settled = useRef(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const challenge = state.challenge;
@@ -34,7 +51,7 @@ export function ArenaScreen() {
     if (!challengeKey) return;
     setResult(null);
     setShown(0);
-    setBooked(null);
+    setSettlement(null);
     settled.current = false;
   }, [challengeKey]);
 
@@ -42,11 +59,14 @@ export function ArenaScreen() {
     if (!opponent || result) return;
     const fighter: Wrestler = {
       ...state.wrestler,
+      stats: applyStage(state.wrestler.stats, state.playerAge),
       buffs: state.promoBuff?.buffs,
     };
-    const bout = simulateMatch(fighter, opponent, { seed: Date.now() % 2147483647 });
+    const seat = state.rosterSeats[opponent.id];
+    const bookedOpponent: Wrestler = seat ? { ...opponent, stats: applyStage(opponent.stats, seat.age) } : opponent;
+    const bout = simulateMatch(fighter, bookedOpponent, { seed: Date.now() % 2147483647 });
     settled.current = false;
-    setBooked(null);
+    setSettlement(null);
     setShown(1);
     setResult(bout);
   }
@@ -54,7 +74,7 @@ export function ArenaScreen() {
   function resetCard() {
     setResult(null);
     setShown(0);
-    setBooked(null);
+    setSettlement(null);
     settled.current = false;
     dispatch({ type: 'clearChallenge' });
   }
@@ -79,7 +99,23 @@ export function ArenaScreen() {
     const playerElo = state.elo[state.wrestler.id] ?? 1000;
     const opponentElo = state.elo[opponent.id] ?? 1000;
     const cash = matchPurse(outcome, playerElo, opponentElo);
+    const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
     const titleId = challenge && challenge.opponentId === opponent.id ? challenge.titleId : null;
+    const titleName = titleId ? (TITLES.find((title) => title.id === titleId)?.belt ?? null) : null;
+    const nextRecord = {
+      wins: state.record.wins + (outcome === 'win' ? 1 : 0),
+      losses: state.record.losses + (outcome === 'loss' ? 1 : 0),
+      draws: state.record.draws + (outcome === 'draw' ? 1 : 0),
+    };
+    setSettlement({
+      outcome,
+      cash,
+      eloBefore: playerElo,
+      eloAfter: nextElo(playerElo, opponentElo, score),
+      spots: keySpotLines(result.events),
+      titleName: outcome === 'win' ? titleName : null,
+      recordLabel: `${nextRecord.wins}-${nextRecord.losses}-${nextRecord.draws}`,
+    });
     const verb = outcome === 'win' ? 'defeats' : outcome === 'loss' ? 'falls to' : 'draws with';
     const summary = `Dirt Sheet: ${state.wrestler.ringName} ${verb} ${opponent.ringName}${
       titleId && outcome === 'win' ? ' and takes the title' : ''
@@ -88,14 +124,7 @@ export function ArenaScreen() {
       type: 'finishMatch',
       payload: { opponentId: opponent.id, outcome, cash, titleId, seed: result.seed, summary },
     });
-    setBooked(
-      outcome === 'draw'
-        ? `Time-limit draw. Purse +${cash}.`
-        : outcome === 'win'
-          ? `You win. Purse +${cash}.`
-          : `You lose. Purse +${cash}.`,
-    );
-  }, [challenge, dispatch, opponent, pace, result, shown, state.elo, state.wrestler.id, state.wrestler.ringName]);
+  }, [challenge, dispatch, opponent, pace, result, shown, state.elo, state.record.draws, state.record.losses, state.record.wins, state.wrestler.id, state.wrestler.ringName]);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
@@ -122,8 +151,31 @@ export function ArenaScreen() {
             <Text style={{ color: alignmentColor(opponent.alignment) }}>{opponent.ringName}</Text>
           </Text>
           <Text style={styles.nick}>{opponent.nickname}</Text>
+          <Text style={styles.detail}>
+            {opponent.alignment === 'face' ? 'Face' : 'Heel'} · Age {state.rosterSeats[opponent.id]?.age ?? 18} · Elo {state.elo[opponent.id] ?? 0}
+          </Text>
+          <Text style={styles.detail}>
+            Record {state.rosterRecords[opponent.id]?.wins ?? 0}-{state.rosterRecords[opponent.id]?.losses ?? 0}-{state.rosterRecords[opponent.id]?.draws ?? 0}
+            {'  '}· {opponent.stats.power}/{opponent.stats.agility}/{opponent.stats.technique}/{opponent.stats.micSkill}
+          </Text>
           {state.promoBuff ? <Text style={styles.buff}>Promo buff live: {state.promoBuff.label}</Text> : null}
         </View>
+        {challenge ? null : (
+          <>
+            <Text style={[ui.label, styles.section]}>{leagueById(state.playerLeague).name}</Text>
+            {rosterIdsInLeague(state, state.playerLeague).map((id) => {
+              const card = findRosterWrestler(id);
+              if (!card) return null;
+              const selected = id === opponent.id;
+              return (
+                <Pressable key={id} onPress={() => dispatch({ type: 'setOpponent', opponentId: id })} style={[styles.opp, selected && styles.oppOn]}>
+                  <Text style={styles.oppName}>{card.ringName}</Text>
+                  <Text style={styles.oppMeta}>Elo {state.elo[id] ?? 0}</Text>
+                </Pressable>
+              );
+            })}
+          </>
+        )}
         <Text style={[ui.label, styles.section]}>Strategy</Text>
         <View style={styles.strategies}>
           {STRATEGIES.map((option) => {
@@ -142,8 +194,45 @@ export function ArenaScreen() {
         <Pressable style={styles.bell} onPress={ringBell}>
           <Text style={styles.bellText}>Ring the Bell</Text>
         </Pressable>
-        <Pressable onPress={() => dispatch({ type: 'cycleOpponent' })} style={styles.linkHit}>
-          <Text style={styles.link}>Different opponent</Text>
+        {challenge ? (
+          <Pressable onPress={() => dispatch({ type: 'clearChallenge' })} style={styles.linkHit}>
+            <Text style={styles.link}>Cancel title match</Text>
+          </Pressable>
+        ) : null}
+      </ScrollView>
+    );
+  }
+
+  if (settlement) {
+    const eloDelta = settlement.eloAfter - settlement.eloBefore;
+    return (
+      <ScrollView style={ui.screen} contentContainerStyle={styles.pad}>
+        <Text style={ui.header}>{settlement.outcome === 'win' ? 'Winner' : settlement.outcome === 'loss' ? 'Defeat' : 'Draw'}</Text>
+        <View style={[ui.card, styles.faceoff]}>
+          <Pressable onPress={() => uiActions.openProfile(state.wrestler.id)}>
+            <Text style={[styles.versus, { color: alignmentColor(state.wrestler.alignment) }]}>{state.wrestler.ringName}</Text>
+          </Pressable>
+          <Text style={styles.vs}>vs</Text>
+          <Pressable onPress={() => uiActions.openProfile(opponent.id)}>
+            <Text style={[styles.versus, { color: alignmentColor(opponent.alignment) }]}>{opponent.ringName}</Text>
+          </Pressable>
+          <Text style={styles.booked}>
+            {settlement.outcome === 'draw'
+              ? 'Time-limit draw.'
+              : settlement.outcome === 'win'
+                ? `${state.wrestler.ringName} wins.`
+                : `${opponent.ringName} wins.`}
+          </Text>
+          {settlement.titleName ? <Text style={styles.buff}>New champion: {settlement.titleName}</Text> : null}
+          <Text style={styles.detail}>Purse +{settlement.cash} · Elo {eloDelta >= 0 ? '+' : ''}{eloDelta}</Text>
+          <Text style={styles.detail}>Record {settlement.recordLabel}</Text>
+        </View>
+        <Text style={[ui.label, styles.section]}>Key spots</Text>
+        {settlement.spots.map((spot, index) => (
+          <Text key={`${index}-${spot.slice(0, 24)}`} style={styles.spot}>{spot}</Text>
+        ))}
+        <Pressable onPress={resetCard} style={styles.bell}>
+          <Text style={styles.bellText}>Back to the card</Text>
         </Pressable>
       </ScrollView>
     );
@@ -167,14 +256,6 @@ export function ArenaScreen() {
         {visible.map((event) => (
           <BroadcastLine key={event.index} event={event} />
         ))}
-        {booked ? (
-          <View style={ui.card}>
-            <Text style={styles.booked}>{booked}</Text>
-            <Pressable onPress={resetCard} style={styles.linkHit}>
-              <Text style={styles.link}>Back to the card</Text>
-            </Pressable>
-          </View>
-        ) : null}
       </ScrollView>
     </View>
   );
@@ -265,6 +346,23 @@ const styles = StyleSheet.create({
     color: colors.secondary,
     marginTop: 4,
   },
+  detail: {
+    color: colors.secondary,
+    marginTop: 6,
+  },
+  opp: {
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.cardBorder,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  oppOn: {
+    borderBottomColor: colors.gold,
+  },
+  oppName: { color: colors.text, fontWeight: '700' },
+  oppMeta: { color: colors.secondary },
+  spot: { color: colors.text, marginBottom: 8, lineHeight: 20 },
   buff: {
     color: colors.gold,
     marginTop: 8,

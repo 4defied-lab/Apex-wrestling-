@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useReducer, useState, type ReactNode } from 'react';
 
+import { localDay } from '../game/time';
 import { createInitialState } from './initialState';
 import { playerReducer } from './playerReducer';
 import { loadPlayerState, savePlayerState } from './storage';
@@ -22,6 +23,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     loadPlayerState().then((saved) => {
       if (cancelled) return;
       if (saved) dispatch({ type: 'hydrate', state: saved });
+      dispatch({ type: 'syncCalendar', today: localDay(new Date()) });
       setReady(true);
     });
     return () => {
@@ -37,6 +39,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const timer = setInterval(() => {
       dispatch({ type: 'syncEnergy', now: Date.now() });
+      dispatch({ type: 'syncCalendar', today: localDay(new Date()) });
     }, 20000);
     return () => clearInterval(timer);
   }, []);

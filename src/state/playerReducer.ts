@@ -1,5 +1,7 @@
-import { ROSTER } from '../data/roster';
-import { nextElo } from '../game/elo';
+import { findRosterWrestler, ROSTER } from '../data/roster';
+import { advanceCareer } from '../game/calendar';
+import { clampStartingAge } from '../game/creation';
+import { openingElo, nextElo } from '../game/elo';
 import { ENERGY_MAX, TRAIN_COST, applyEnergyRegen } from '../game/energy';
 import { createInitialState } from './initialState';
 import type { PlayerAction, PlayerState } from './types';
@@ -16,8 +18,14 @@ export function playerReducer(state: PlayerState, action: PlayerAction): PlayerS
       return train(state, action.stat, action.now);
     case 'setStrategy':
       return { ...state, wrestler: { ...state.wrestler, strategy: action.strategy } };
+    case 'setOpponent':
+      return { ...state, opponentId: action.opponentId, challenge: null };
     case 'cycleOpponent':
       return { ...state, opponentId: nextOpponentId(state.opponentId), challenge: null };
+    case 'createWrestler':
+      return createWrestler(state, action.wrestler, action.look, action.age, action.newsId);
+    case 'syncCalendar':
+      return syncCalendar(state, action.today);
     case 'queueChallenge':
       return {
         ...state,
@@ -70,6 +78,14 @@ function finishMatch(state: PlayerState, payload: FinishPayloadSafe): PlayerStat
   else if (payload.outcome === 'loss') record.losses += 1;
   else record.draws += 1;
 
+  const rosterRecords = { ...state.rosterRecords };
+  const prior = rosterRecords[payload.opponentId] ?? { wins: 0, losses: 0, draws: 0 };
+  const opponentRecord = { ...prior };
+  if (payload.outcome === 'win') opponentRecord.losses += 1;
+  else if (payload.outcome === 'loss') opponentRecord.wins += 1;
+  else opponentRecord.draws += 1;
+  rosterRecords[payload.opponentId] = opponentRecord;
+
   const titleHolders = { ...state.titleHolders };
   if (payload.titleId) {
     const holder = titleHolders[payload.titleId];
@@ -82,6 +98,7 @@ function finishMatch(state: PlayerState, payload: FinishPayloadSafe): PlayerStat
   return {
     ...state,
     record,
+    rosterRecords,
     cash: state.cash + payload.cash,
     promoBuff: null,
     lastSettledSeed: payload.seed,
@@ -97,6 +114,66 @@ function finishMatch(state: PlayerState, payload: FinishPayloadSafe): PlayerStat
 }
 
 type FinishPayloadSafe = Extract<PlayerAction, { type: 'finishMatch' }>['payload'];
+
+function createWrestler(
+  state: PlayerState,
+  wrestler: PlayerState['wrestler'],
+  look: PlayerState['look'],
+  age: number,
+  newsId: string,
+): PlayerState {
+  const nextWrestler = {
+    ...wrestler,
+    id: state.wrestler.id,
+    stats: { ...wrestler.stats },
+  };
+  const elo = { ...state.elo };
+  if (!state.hasCreated) {
+    elo[nextWrestler.id] = openingElo(nextWrestler.stats);
+  }
+  return {
+    ...state,
+    wrestler: nextWrestler,
+    look: { ...look },
+    playerAge: state.hasCreated ? Math.max(18, Math.round(age)) : clampStartingAge(age),
+    hasCreated: true,
+    elo,
+    news: [
+      { id: newsId, text: `Dirt Sheet: ${nextWrestler.ringName}, "${nextWrestler.nickname}", is cleared for the Arena.` },
+      ...state.news,
+    ].slice(0, 16),
+  };
+}
+
+function syncCalendar(state: PlayerState, today: string): PlayerState {
+  const stepped = advanceCareer(
+    {
+      gameDate: state.gameDate,
+      playerAge: state.playerAge,
+      playerLeague: state.playerLeague,
+      seats: state.rosterSeats,
+      elo: state.elo,
+      titleHolders: state.titleHolders,
+      playerId: state.wrestler.id,
+    },
+    today,
+  );
+  if (stepped.sundays === 0 && stepped.gameDate === state.gameDate) return state;
+  const notes = stepped.notes.map((note) => {
+    const [id, ...rest] = note.split(' ');
+    const name = id === state.wrestler.id ? state.wrestler.ringName : (findRosterWrestler(id)?.ringName ?? id);
+    return `Sunday: ${name} ${rest.join(' ')}`;
+  });
+  return {
+    ...state,
+    gameDate: stepped.gameDate,
+    playerAge: stepped.playerAge,
+    playerLeague: stepped.playerLeague,
+    rosterSeats: stepped.seats,
+    titleHolders: stepped.titleHolders,
+    news: [...notes.map((text, index) => ({ id: `sunday-${today}-${index}`, text })), ...state.news].slice(0, 16),
+  };
+}
 
 function nextOpponentId(current: string): string {
   const ids = ROSTER.map((wrestler) => wrestler.id);

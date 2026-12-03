@@ -1,4 +1,5 @@
 import type { Wrestler } from '../engine/matchEngine';
+import { EXTRA_ROSTER } from './rosterExtra';
 
 /**
  * Original Apex Wrestling roster. Ring names, nicknames, and moves are
@@ -130,6 +131,7 @@ export const ROSTER: readonly Wrestler[] = [
   HESPER_DANE,
   AMOS_PIKE,
   VESPER_QUINN,
+  ...EXTRA_ROSTER,
 ];
 
 /** Fixed bout so the placeholder screen and replays stay stable. */

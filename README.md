@@ -31,7 +31,9 @@ src/data/roster.ts          Original roster.
 src/theme/                  Broadcast palette.
 ```
 
-The HUD stays pinned on every tab: energy, cash, cosmetic tokens, and a gold belt badge once you hold a title. Career state is kept on device.
+The app opens on a portal. Enter starts wrestler creation on a fresh save, or Continue returns an existing career to the shell. The HUD stays pinned on every tab: energy, cash, cosmetic tokens, and a gold belt badge once you hold a title. Career state is kept on device.
+
+Leagues, from the top: Apex Circuit, Vanguard League, Heartland Loop, and The Yard. New wrestlers start in The Yard. Each league has its own roster, standings, Sunday show, and titles. On every in-game Sunday the highest Elo in a league swaps with the lowest Elo in the league above (one wrestler each way). Apex Circuit has no promotion and The Yard has no relegation. Wrestlers also age one year on each of those Sundays. Prime years add a small in-ring bonus; later years trim power and agility and add mic skill. The stored stats do not change.
 
 ## How the engine works
 
