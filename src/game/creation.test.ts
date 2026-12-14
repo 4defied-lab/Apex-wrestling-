@@ -8,6 +8,7 @@ describe('wrestler creation', () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.ringName).toBe('Nova Quell');
+      expect(result.alignment).toBe('neutral');
       expect(result.signatureMove).toBe('Verse Breaker');
       expect(result.finisher).toBe('Last Line');
       expect(pointsRemaining(result.stats)).toBe(0);

@@ -32,6 +32,15 @@ export async function evaluatePromo(input: PromoInput): Promise<PromoEvaluation>
   const lengthScore = Math.min(36, Math.round(text.length / 8));
   const micScore = Math.round(input.micSkill / 10);
   const pop = clamp(28 + lengthScore + micScore + Math.min(28, craft + Math.min(words.length, 12)), 8, 94);
+  if (input.alignment === 'neutral') {
+    return {
+      cheers: 50,
+      boos: 50,
+      buffs: { micSkill: 4 },
+      label: '+4 Mic Skill',
+      reaction: 'The crowd is still making up its mind.',
+    };
+  }
   const cheers = input.alignment === 'face' ? pop : 100 - pop;
   const boos = 100 - cheers;
   const margin = Math.abs(cheers - boos);

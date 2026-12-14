@@ -1,32 +1,29 @@
 import { Coins, Crown, Gem, Zap } from 'lucide-react-native';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { heldTitleIds } from '../state/initialState';
-import { usePlayer } from '../state/PlayerContext';
+import { useSession } from '../session/SessionContext';
 import { cardBorderWidth, colors } from '../theme/colors';
 
 export function Hud() {
-  const { state } = usePlayer();
-  const titles = heldTitleIds(state);
+  const { world } = useSession();
+  const me = world?.me;
   return (
     <View style={styles.bar}>
       <View style={styles.cluster}>
         <Zap color={colors.gold} size={16} />
-        <Text style={styles.value}>
-          {state.energy}/{100}
-        </Text>
+        <Text style={styles.value}>{me ? `${me.energy}/100` : '—'}</Text>
       </View>
       <View style={styles.center}>
         <View style={styles.cluster}>
           <Coins color={colors.gold} size={16} />
-          <Text style={styles.value}>{state.cash.toLocaleString('en-US')}</Text>
+          <Text style={styles.value}>{me ? me.cash.toLocaleString('en-US') : '—'}</Text>
         </View>
         <View style={styles.cluster}>
           <Gem color={colors.face} size={16} />
-          <Text style={styles.value}>{state.tokens}</Text>
+          <Text style={styles.value}>{me?.tokens ?? 0}</Text>
         </View>
       </View>
-      {titles.length > 0 ? (
+      {me?.champion ? (
         <View style={styles.belt}>
           <Crown color={colors.background} size={16} />
         </View>
@@ -48,37 +45,9 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.cardBorder,
     borderBottomWidth: cardBorderWidth,
   },
-  cluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  center: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  value: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  belt: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.gold,
-    borderWidth: 1,
-    borderColor: '#FFF4A8',
-    shadowColor: colors.gold,
-    shadowOpacity: 0.9,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 8,
-  },
-  beltSpacer: {
-    width: 32,
-  },
+  cluster: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  center: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  value: { color: colors.text, fontWeight: '800' },
+  belt: { backgroundColor: colors.gold, borderRadius: 99, padding: 6 },
+  beltSpacer: { width: 28 },
 });

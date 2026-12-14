@@ -33,6 +33,13 @@ export function leagueAbove(id: LeagueId): LeagueId | null {
   return index > 0 ? LEAGUE_IDS[index - 1] : null;
 }
 
+/** Your league, plus the neighbours when fewer than two of you are online. */
+export function reachableLeagues(home: LeagueId, onlineInHome: number): LeagueId[] {
+  if (onlineInHome >= 2) return [home];
+  const near = [leagueAbove(home), leagueBelow(home)].filter((id): id is LeagueId => id !== null);
+  return [home, ...near];
+}
+
 export function leagueBelow(id: LeagueId): LeagueId | null {
   const index = LEAGUE_IDS.indexOf(id);
   return index >= 0 && index < LEAGUE_IDS.length - 1 ? LEAGUE_IDS[index + 1] : null;
@@ -96,6 +103,40 @@ export function membersOf(
     .map(([id]) => id);
   if (playerLeague === leagueId) ids.push(playerId);
   return ids;
+}
+
+/** Same Sunday swap as `promoteAndRelegate`, with every wrestler already in `seats`. */
+export function promoteAll(
+  seats: Record<string, Seat>,
+  elo: Record<string, number>,
+  fans: Record<string, number>,
+): { seats: Record<string, Seat>; moves: { id: string; from: LeagueId; to: LeagueId }[] } {
+  const next: Record<string, Seat> = {};
+  for (const [id, seat] of Object.entries(seats)) next[id] = { ...seat };
+  const planned = new Map<string, LeagueId>();
+  for (let index = 0; index < LEAGUE_IDS.length - 1; index += 1) {
+    const upper = LEAGUE_IDS[index];
+    const lower = LEAGUE_IDS[index + 1];
+    const upperIds = Object.entries(seats)
+      .filter(([, seat]) => seat.leagueId === upper)
+      .map(([id]) => id);
+    const lowerIds = Object.entries(seats)
+      .filter(([, seat]) => seat.leagueId === lower)
+      .map(([id]) => id);
+    if (upperIds.length < 2 || lowerIds.length < 2) continue;
+    const down = byStanding(upperIds, elo, fans)[upperIds.length - 1];
+    const up = byStanding(lowerIds, elo, fans)[0];
+    if (!down || !up || down === up || planned.has(down) || planned.has(up)) continue;
+    planned.set(down, lower);
+    planned.set(up, upper);
+  }
+  const moves: { id: string; from: LeagueId; to: LeagueId }[] = [];
+  for (const [id, leagueId] of planned) {
+    const from = seats[id]?.leagueId ?? leagueId;
+    if (next[id]) next[id] = { ...next[id], leagueId };
+    moves.push({ id, from, to: leagueId });
+  }
+  return { seats: next, moves };
 }
 
 function byStanding(ids: string[], elo: Record<string, number>, fans: Record<string, number>): string[] {

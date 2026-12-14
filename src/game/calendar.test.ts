@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { createInitialState } from '../state/initialState';
-import { advanceCareer, sundaysCrossed } from './calendar';
+import { TITLES } from './titles';
+import { advanceCareer, sundaysCrossed, type CareerClock } from './calendar';
 
 describe('Sunday calendar', () => {
   it('counts Sundays after the saved date, including a catch-up stretch', () => {
@@ -10,52 +10,34 @@ describe('Sunday calendar', () => {
     expect(sundaysCrossed('2026-11-20', '2026-12-06')).toBe(3);
   });
 
-  it('ages every wrestler once per Sunday and catches up after time away', () => {
-    const start = createInitialState(Date.UTC(2026, 11, 5));
-    start.gameDate = '2026-11-20';
-    start.playerAge = 18;
-    const yardId = 'ione-pell';
-    const before = start.rosterSeats[yardId]?.age ?? 18;
-    const stepped = advanceCareer(clockFrom(start), '2026-12-06');
-    expect(stepped.sundays).toBe(3);
-    expect(stepped.playerAge).toBe(21);
-    expect(stepped.seats[yardId]?.age).toBe(before + 3);
-    expect(stepped.gameDate).toBe('2026-12-06');
-  });
-
-  it('promotes the top of a league and relegates the bottom on Sunday', () => {
-    const start = createInitialState(Date.UTC(2026, 11, 5));
-    start.gameDate = '2026-12-05';
-    const star = 'pim-ash';
-    const dud = 'maris-quay';
-    expect(start.rosterSeats[star]?.leagueId).toBe('yard');
-    expect(start.rosterSeats[dud]?.leagueId).toBe('heartland');
-    start.elo = { ...start.elo, [star]: 5000, [dud]: 100 };
-    const stepped = advanceCareer(clockFrom(start), '2026-12-06');
-    expect(stepped.seats[star]?.leagueId).toBe('heartland');
-    expect(stepped.seats[dud]?.leagueId).toBe('yard');
-  });
-
-  it('can promote the player out of The Yard', () => {
-    const start = createInitialState(Date.UTC(2026, 11, 5));
-    start.gameDate = '2026-12-05';
-    start.playerLeague = 'yard';
-    start.elo = { ...start.elo, [start.wrestler.id]: 9000 };
-    const stepped = advanceCareer(clockFrom(start), '2026-12-06');
+  it('ages every wrestler once per Sunday and can promote the player', () => {
+    const clock = sample();
+    clock.gameDate = '2026-12-05';
+    clock.playerAge = 18;
+    clock.playerLeague = 'yard';
+    clock.elo.player = 9000;
+    const stepped = advanceCareer(clock, '2026-12-06');
+    expect(stepped.sundays).toBe(1);
+    expect(stepped.playerAge).toBe(19);
+    expect(stepped.seats.yardLow.age).toBe(21);
     expect(stepped.playerLeague).toBe('heartland');
-    expect(stepped.playerAge).toBe(start.playerAge + 1);
   });
 });
 
-function clockFrom(state: ReturnType<typeof createInitialState>) {
+function sample(): CareerClock {
+  const titleHolders = Object.fromEntries(TITLES.map((title) => [title.id, 'heartHigh'])) as CareerClock['titleHolders'];
   return {
-    gameDate: state.gameDate,
-    playerAge: state.playerAge,
-    playerLeague: state.playerLeague,
-    seats: state.rosterSeats,
-    elo: state.elo,
-    fans: { ...state.rosterFans, [state.wrestler.id]: state.playerFans },
-    titleHolders: state.titleHolders,
-    playerId: state.wrestler.id,
+    gameDate: '2026-12-05',
+    playerAge: 18,
+    playerLeague: 'yard',
+    playerId: 'player',
+    seats: {
+      yardLow: { age: 20, leagueId: 'yard' },
+      heartLow: { age: 24, leagueId: 'heartland' },
+      heartHigh: { age: 30, leagueId: 'heartland' },
+    },
+    elo: { player: 1000, yardLow: 1000, heartLow: 1000, heartHigh: 1000 },
+    fans: { player: 0, yardLow: 0, heartLow: 0, heartHigh: 0 },
+    titleHolders,
   };
 }

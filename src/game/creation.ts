@@ -69,7 +69,7 @@ export function novaDraft(): WrestlerDraft {
   return {
     ringName: 'Nova Quell',
     nickname: 'The Unfinished Verse',
-    alignment: 'face',
+    alignment: 'neutral',
     look: { ...NOVA_LOOK },
     stats: { power: 64, agility: 68, technique: 61, micSkill: 70 },
     signatureChoice: 'Verse Breaker',
@@ -125,9 +125,6 @@ export function validateDraft(draft: WrestlerDraft): DraftSuccess | DraftFailure
   if (!/^[A-Za-z][A-Za-z' .-]{1,31}$/.test(nickname)) {
     errors.push('Nickname needs 2–32 letters.');
   }
-  if (draft.alignment !== 'face' && draft.alignment !== 'heel') {
-    errors.push('Pick Face or Heel.');
-  }
   if (!AVATAR_PRESETS.includes(draft.look.preset)) errors.push('Pick an illustrated look.');
   if (!ATTIRE_OPTIONS.includes(draft.look.attire)) errors.push('Pick an attire.');
   if (!LOOK_COLORS.includes(draft.look.primary as (typeof LOOK_COLORS)[number])) {
@@ -157,7 +154,7 @@ export function validateDraft(draft: WrestlerDraft): DraftSuccess | DraftFailure
     ok: true,
     ringName,
     nickname,
-    alignment: draft.alignment,
+    alignment: 'neutral',
     look: { ...draft.look },
     stats: { ...draft.stats },
     signatureMove,

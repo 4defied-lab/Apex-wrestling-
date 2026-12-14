@@ -6,10 +6,11 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { Hud } from './src/components/Hud';
 import { RootTabs } from './src/navigation/RootTabs';
+import { AuthScreen } from './src/screens/AuthScreen';
 import { CreateWrestlerScreen } from './src/screens/CreateWrestlerScreen';
 import { PortalScreen } from './src/screens/PortalScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
-import { PlayerProvider, usePlayer } from './src/state/PlayerContext';
+import { SessionProvider, useSession } from './src/session/SessionContext';
 import { UiContext } from './src/state/UiContext';
 import { colors } from './src/theme/colors';
 
@@ -29,20 +30,20 @@ const navigationTheme = {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <PlayerProvider>
+      <SessionProvider>
         <StatusBar style="light" />
         <Gate />
-      </PlayerProvider>
+      </SessionProvider>
     </SafeAreaProvider>
   );
 }
 
 function Gate() {
-  const { ready, state } = usePlayer();
+  const session = useSession();
   const [entered, setEntered] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
 
-  if (!ready) {
+  if (!session.ready) {
     return (
       <View style={styles.boot}>
         <ActivityIndicator color={colors.gold} />
@@ -52,16 +53,18 @@ function Gate() {
   }
 
   if (!entered) {
-    return (
-      <PortalScreen
-        ringName={state.hasCreated ? state.wrestler.ringName : null}
-        onEnter={() => setEntered(true)}
-      />
-    );
+    return <PortalScreen ringName={session.world?.me?.ringName ?? null} onEnter={() => setEntered(true)} />;
   }
 
-  if (!state.hasCreated) {
-    return <CreateWrestlerScreen allowCancel={false} onDone={() => undefined} />;
+  if (!session.token) return <AuthScreen />;
+
+  if (!session.world?.me) {
+    return (
+      <View style={styles.shell}>
+        {session.error ? <Text style={styles.error}>{session.error}</Text> : null}
+        <CreateWrestlerScreen allowCancel={false} onDone={() => undefined} />
+      </View>
+    );
   }
 
   return (
@@ -85,14 +88,10 @@ function Gate() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
+  shell: { flex: 1, backgroundColor: colors.background },
   tabs: { flex: 1 },
   profile: { ...StyleSheet.absoluteFill, backgroundColor: colors.background },
-  boot: {
-    flex: 1,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
+  boot: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', gap: 12 },
   bootText: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  error: { color: colors.heel, padding: 16, fontWeight: '700' },
 });
