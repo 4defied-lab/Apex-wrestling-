@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 
 import { API_URL } from '../config';
 import type { WrestlerDraft } from '../game/creation';
@@ -11,9 +11,11 @@ import type { TitleId } from '../game/titles';
 import { deviceId } from './device';
 
 const TOKEN_KEY = 'apex-online-token';
+const REQUEST_TIMEOUT_MS = 10_000;
 
 interface Envelope {
   ok: boolean;
+  offline?: boolean;
   message?: string;
   token?: string;
   world?: World;
@@ -22,6 +24,7 @@ interface Envelope {
 
 interface SessionValue {
   ready: boolean;
+  unreachable: boolean;
   token: string | null;
   world: World | null;
   error: string | null;
@@ -52,12 +55,15 @@ interface SessionValue {
   lift: (accountId: string) => Promise<boolean>;
   clearFlags: (accountId: string) => Promise<boolean>;
   loadFlags: () => Promise<void>;
+  retry: () => void;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  const [boot, setBoot] = useState(0);
   const [token, setToken] = useState<string | null>(null);
   const [world, setWorld] = useState<World | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,29 +71,57 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [install, setInstall] = useState('device-pending');
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
-      const [saved, id] = await Promise.all([AsyncStorage.getItem(TOKEN_KEY), deviceId()]);
-      setInstall(id);
-      if (saved) {
+      try {
+        const [saved, id] = await withTimeout(Promise.all([AsyncStorage.getItem(TOKEN_KEY), deviceId()]), REQUEST_TIMEOUT_MS);
+        if (cancelled) return;
+        setInstall(id);
+        if (!saved) {
+          setUnreachable(false);
+          return;
+        }
         setToken(saved);
         const next = await request('/me', saved, id);
+        if (cancelled) return;
+        if (next.offline) {
+          setUnreachable(true);
+          return;
+        }
+        setUnreachable(false);
         if (next.ok && next.world) setWorld(next.world);
-        else if (!next.ok) {
+        else {
           await AsyncStorage.removeItem(TOKEN_KEY);
           setToken(null);
         }
+      } catch {
+        if (!cancelled) setUnreachable(true);
+      } finally {
+        if (!cancelled) setReady(true);
       }
-      setReady(true);
     })();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [boot]);
 
   useEffect(() => {
     if (!token) return;
-    const socket: Socket = io(API_URL, { auth: { token }, transports: ['websocket'] });
-    socket.on('world', (next: World) => setWorld(next));
-    socket.on('problem', (body: { message?: string }) => setError(body.message ?? 'The booth lost that.'));
+    let closed = false;
+    let socket: Socket | null = null;
+    void import('socket.io-client')
+      .then(({ io }) => {
+        if (closed) return;
+        socket = io(API_URL, { auth: { token }, transports: ['websocket'] });
+        socket.on('world', (next: World) => setWorld(next));
+        socket.on('problem', (body: { message?: string }) => setError(body.message ?? 'The booth lost that.'));
+      })
+      .catch(() => {
+        if (!closed) setError("Can't reach the server.");
+      });
     return () => {
-      socket.close();
+      closed = true;
+      socket?.close();
     };
   }, [token]);
 
@@ -109,6 +143,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(
     () => ({
       ready,
+      unreachable,
       token,
       world,
       error,
@@ -176,8 +211,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (next.flags) setFlags(next.flags);
         if (!next.ok) setError(next.message ?? 'Admins only.');
       },
+      retry: () => {
+        setReady(false);
+        setUnreachable(false);
+        setError(null);
+        setBoot((current) => current + 1);
+      },
     }),
-    [error, flags, install, ready, token, world],
+    [error, flags, install, ready, token, unreachable, world],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
@@ -190,6 +231,8 @@ export function useSession(): SessionValue {
 }
 
 async function request(path: string, token: string | null, install: string, body?: unknown): Promise<Envelope> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(`${API_URL}${path}`, {
       method: body === undefined && path !== '/auth/register' ? 'GET' : 'POST',
@@ -199,9 +242,30 @@ async function request(path: string, token: string | null, install: string, body
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
     });
-    return (await response.json()) as Envelope;
+    const data = (await response.json()) as Envelope;
+    if (!data || typeof data.ok !== 'boolean') return { ok: false, offline: true, message: "Can't reach the server." };
+    return data;
   } catch {
-    return { ok: false, message: `Cannot reach ${API_URL}` };
+    return { ok: false, offline: true, message: "Can't reach the server." };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('timeout'));
+      },
+    );
+  });
 }
