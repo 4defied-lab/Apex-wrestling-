@@ -39,7 +39,8 @@ import {
 } from '../../shared/protocol.ts';
 import { sundaysCrossed } from '../../src/game/calendar.ts';
 import { applyStage } from '../../src/game/career.ts';
-import { validateDraft, type WrestlerDraft } from '../../src/game/creation.ts';
+import { maxedStats, validateDraft, type WrestlerDraft } from '../../src/game/creation.ts';
+import { GM_RESERVED, isReservedGmName } from '../../src/game/names.ts';
 import { nextElo, openingElo } from '../../src/game/elo.ts';
 import { applyEnergyRegen, TRAIN_COST } from '../../src/game/energy.ts';
 import {
@@ -269,6 +270,9 @@ export class Game {
     if (this.activeRow(accountId)) throw new GameError('This account already has a wrestler. Retire them first.');
     const gate = validateDraft(draft);
     if (!gate.ok) throw new GameError(gate.errors[0] ?? 'That wrestler is not bookable.');
+    if ([gate.ringName, gate.nickname, gate.signatureMove, gate.finisher].some(isReservedGmName)) {
+      throw new GameError(GM_RESERVED);
+    }
     this.screen(account, 'ring name', gate.ringName);
     this.screen(account, 'nickname', gate.nickname);
     this.screen(account, 'signature', gate.signatureMove);
@@ -1236,6 +1240,34 @@ export class Game {
     if (!this.isAdmin(this.account(accountId))) throw new GameError('Admins only.');
   }
 
+  /** Set every stat on the named active wrestler, or every active wrestler on an account email, to the stat cap. */
+  maxStats(adminAccountId: string, target: { wrestlerId?: string; email?: string }): number {
+    this.assertAdmin(adminAccountId);
+    const ids = this.activeStatTargets(target);
+    const stats = JSON.stringify(maxedStats());
+    const update = this.db.prepare('UPDATE wrestlers SET stats_json = ? WHERE id = ?');
+    for (const id of ids) update.run(stats, id);
+    this.notify();
+    return ids.length;
+  }
+
+  private activeStatTargets(target: { wrestlerId?: string; email?: string }): string[] {
+    if (target.wrestlerId) {
+      const row = this.wrestler(target.wrestlerId);
+      if (!row || row.retired) throw new GameError('That wrestler is not active.');
+      return [row.id];
+    }
+    const email = target.email?.trim();
+    if (!email) throw new GameError('Name the wrestler or the account.');
+    const account = this.db.prepare('SELECT id FROM accounts WHERE canonical_email = ? OR email = ?').get(canonicalEmail(email), loginEmail(email)) as
+      | { id: string }
+      | undefined;
+    if (!account) throw new GameError('No account for that email.');
+    const rows = this.db.prepare('SELECT id FROM wrestlers WHERE account_id = ? AND retired = 0').all(account.id) as { id: string }[];
+    if (rows.length === 0) throw new GameError('No active wrestler on that account.');
+    return rows.map((row) => row.id);
+  }
+
   private isOnline(accountId: string): boolean {
     return (this.online.get(accountId) ?? 0) > 0;
   }
@@ -1907,6 +1939,7 @@ export class Game {
     const target = this.requireBookable(targetId);
     if (row.league_id !== target.league_id) throw new GameError('Tag partners have to share a league.');
     if (this.teamOf(row.id) || this.teamOf(target.id)) throw new GameError('One of you is already on a team.');
+    if (isReservedGmName(name)) throw new GameError(GM_RESERVED);
     const teamName = name.trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9' .]{2,28}$/.test(teamName)) throw new GameError('Team name needs 3 to 28 letters.');
     this.screen(this.account(accountId), 'team', teamName);

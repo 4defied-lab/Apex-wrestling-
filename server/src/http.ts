@@ -147,6 +147,12 @@ async function route(game: Game, req: IncomingMessage, res: ServerResponse): Pro
   else if (req.method === 'POST' && url.pathname === '/admin/delete-post') game.deletePost(accountId, String(body.postId ?? ''));
   else if (req.method === 'POST' && url.pathname === '/admin/lift') game.liftBan(accountId, String(body.accountId ?? ''));
   else if (req.method === 'POST' && url.pathname === '/admin/clear') game.clearFlags(accountId, String(body.accountId ?? ''));
+  else if (req.method === 'POST' && url.pathname === '/admin/max-stats') {
+    game.maxStats(accountId, {
+      wrestlerId: body.wrestlerId ? String(body.wrestlerId) : undefined,
+      email: body.email ? String(body.email) : undefined,
+    });
+  }
   else if (req.method === 'POST' && url.pathname === '/admin/term') game.setTerm(accountId, String(body.term ?? ''), Boolean(body.enabled));
   else if (req.method === 'POST' && url.pathname === '/admin/rewards') game.setRewardSettings(accountId, Number(body.coins), Number(body.cap));
   else if (req.method === 'POST' && url.pathname === '/admin/sponsors') {

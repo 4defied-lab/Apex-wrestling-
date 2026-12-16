@@ -21,6 +21,7 @@ import {
   validateDraft,
   type WrestlerDraft,
 } from '../game/creation';
+import { GM_RESERVED, isReservedGmName } from '../game/names';
 import type { Strategy } from '../engine/matchEngine';
 import { useSession } from '../session/SessionContext';
 import { colors } from '../theme/colors';
@@ -44,7 +45,22 @@ export function CreateWrestlerScreen({ onDone }: { onDone: () => void; allowCanc
     setErrors([]);
   }
 
+  function nameBlocked(): boolean {
+    if (step === 0) return isReservedGmName(draft.ringName) || isReservedGmName(draft.nickname);
+    if (step === 3) {
+      return (
+        (draft.signatureChoice === CUSTOM_MOVE && isReservedGmName(draft.customSignature)) ||
+        (draft.finisherChoice === CUSTOM_MOVE && isReservedGmName(draft.customFinisher))
+      );
+    }
+    return false;
+  }
+
   async function next() {
+    if (nameBlocked()) {
+      setErrors([GM_RESERVED]);
+      return;
+    }
     if (step < STEPS.length - 1) {
       setStep((value) => value + 1);
       return;
@@ -68,6 +84,7 @@ export function CreateWrestlerScreen({ onDone }: { onDone: () => void; allowCanc
           <View style={styles.block}>
             <Field label="Ring name" value={draft.ringName} onChangeText={(ringName) => patch({ ringName })} />
             <Field label="Nickname" value={draft.nickname} onChangeText={(nickname) => patch({ nickname })} />
+            {isReservedGmName(draft.ringName) || isReservedGmName(draft.nickname) ? <Text style={styles.error}>{GM_RESERVED}</Text> : null}
             <View style={styles.statRow}>
               <Text style={styles.statLabel}>Age</Text>
               <Pressable style={styles.stepper} onPress={() => patch({ age: Math.max(AGE_MIN, draft.age - 1) })}><Text style={styles.stepperText}>−</Text></Pressable>
@@ -120,6 +137,7 @@ export function CreateWrestlerScreen({ onDone }: { onDone: () => void; allowCanc
           <View style={styles.block}>
             <MovePicker label="Signature" options={SIGNATURE_MOVES} choice={draft.signatureChoice} custom={draft.customSignature} onChoice={(signatureChoice) => patch({ signatureChoice })} onCustom={(customSignature) => patch({ customSignature })} />
             <MovePicker label="Finisher" options={FINISHER_MOVES} choice={draft.finisherChoice} custom={draft.customFinisher} onChoice={(finisherChoice) => patch({ finisherChoice })} onCustom={(customFinisher) => patch({ customFinisher })} />
+            {nameBlocked() ? <Text style={styles.error}>{GM_RESERVED}</Text> : null}
             {STRATEGIES.map((option) => (
               <Pressable key={option.id} onPress={() => patch({ strategy: option.id })} style={[styles.chip, draft.strategy === option.id && styles.chipOn]}>
                 <Text style={styles.chipText}>{option.label}</Text>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import { adjustStat, novaDraft, pointsRemaining, STAT_BUDGET, validateDraft } from './creation';
+import { GM_RESERVED } from './names';
 
 describe('wrestler creation', () => {
   it('accepts the Nova Quell preset', () => {
@@ -58,5 +59,30 @@ describe('wrestler creation', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.errors.some((error) => error.includes('18'))).toBe(true);
     expect(validateDraft(novaDraft()).ok).toBe(true);
+  });
+
+  it('reserves names that start with GM-', () => {
+    for (const ringName of ['GM-Stone', 'gm-stone', ' GM-x', '\tGm-Ace']) {
+      const draft = novaDraft();
+      draft.ringName = ringName;
+      const result = validateDraft(draft);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.errors[0]).toBe(GM_RESERVED);
+    }
+    const nick = novaDraft();
+    nick.nickname = ' gm-Kid';
+    const nickResult = validateDraft(nick);
+    expect(nickResult.ok).toBe(false);
+    if (!nickResult.ok) expect(nickResult.errors).toContain(GM_RESERVED);
+    const move = novaDraft();
+    move.signatureChoice = 'custom';
+    move.customSignature = 'GM-Lariat';
+    const moveResult = validateDraft(move);
+    expect(moveResult.ok).toBe(false);
+    if (!moveResult.ok) expect(moveResult.errors).toContain(GM_RESERVED);
+    const ordinary = novaDraft();
+    ordinary.ringName = 'The GM';
+    ordinary.nickname = 'Agm-one';
+    expect(validateDraft(ordinary).ok).toBe(true);
   });
 });

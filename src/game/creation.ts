@@ -1,4 +1,5 @@
 import type { Alignment, Strategy, Wrestler, WrestlerStats } from '../engine/matchEngine';
+import { GM_RESERVED, isReservedGmName } from './names';
 
 export const STAT_MIN = 40;
 export const STAT_MAX = 90;
@@ -89,6 +90,11 @@ export function pointsRemaining(stats: WrestlerStats): number {
   return STAT_BUDGET - pointsSpent(stats);
 }
 
+/** Every trainable stat at the existing cap. */
+export function maxedStats(): WrestlerStats {
+  return { power: STAT_MAX, agility: STAT_MAX, technique: STAT_MAX, micSkill: STAT_MAX };
+}
+
 export function adjustStat(stats: WrestlerStats, key: keyof WrestlerStats, delta: number): WrestlerStats | null {
   const nextValue = stats[key] + delta;
   if (nextValue < STAT_MIN || nextValue > STAT_MAX) return null;
@@ -119,6 +125,12 @@ export function validateDraft(draft: WrestlerDraft): DraftSuccess | DraftFailure
   const errors: string[] = [];
   const ringName = draft.ringName.trim();
   const nickname = draft.nickname.trim();
+  const reservedName =
+    isReservedGmName(draft.ringName) ||
+    isReservedGmName(draft.nickname) ||
+    (draft.signatureChoice === CUSTOM_MOVE && isReservedGmName(draft.customSignature)) ||
+    (draft.finisherChoice === CUSTOM_MOVE && isReservedGmName(draft.customFinisher));
+  if (reservedName) errors.push(GM_RESERVED);
   if (!/^[A-Za-z][A-Za-z' .-]{1,23}$/.test(ringName)) {
     errors.push('Ring name needs 2–24 letters.');
   }
