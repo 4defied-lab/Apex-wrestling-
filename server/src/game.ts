@@ -62,7 +62,12 @@ import { evaluatePromo } from '../../src/game/promo.ts';
 import { matchPurse } from '../../src/game/rewards.ts';
 import { canAfford, stakeSettlement } from '../../src/game/stakes.ts';
 import { TITLES, type TitleId } from '../../src/game/titles.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { RewardOffer, SponsorAdmin, SponsorCard } from '../../shared/protocol.ts';
 import { planBell } from './bells.ts';
+import { fetchGoogleSsvKeys, verifyAdmobQuery, type SsvKey } from './ssv.ts';
 import { canonicalEmail, loginEmail, validEmail } from './email.ts';
 import { hashPassword, newId, verifyPassword } from './passwords.ts';
 import { findHateSpeech } from './speech.ts';
@@ -78,6 +83,7 @@ interface AccountRow {
   ban_warning: number;
   ban_minutes: number;
   banned_until: number;
+  pending_coins: number;
   created_at: number;
 }
 
@@ -105,9 +111,25 @@ interface WrestlerRow {
   last_promo_day: string | null;
   promo_json: string | null;
   last_win: string | null;
+  coin_accrued_at: number | null;
   retired: number;
   retired_on: string | null;
   created_at: number;
+}
+
+interface SponsorAdminRow {
+  id: string;
+  name: string;
+  logo_url: string | null;
+  link_url: string | null;
+  slot: string;
+  title_id: string | null;
+  label: string | null;
+  media_url: string | null;
+  media_kind: string | null;
+  enabled: number;
+  impressions: number;
+  clicks: number;
 }
 
 interface Penalty {
@@ -129,14 +151,21 @@ interface Room {
   round: number;
   deadline: number;
   picks: Partial<Record<'red' | 'blue', Strategy>>;
+  pickMap: Record<string, Strategy>;
+  tag: { redTeam: string; blueTeam: string; redB: string; blueB: string; redLegal: string; blueLegal: string } | null;
   missed: string[];
   nets: Record<string, number>;
   summary: string;
 }
 
 const EMPTY_PENALTY: Penalty = { flag_count: 0, ban_warning: 0, ban_minutes: 0, banned_until: 0 };
+const CHAMPION_STAKE = 150;
+const HOUR_MS = 60 * 60 * 1000;
+const OFFLINE_CAP_MS = 24 * HOUR_MS;
+const SPONSOR_WATCH_MS = 15_000;
 
 export class Game {
+  ssvKeys: SsvKey[] | null = null;
   readonly online = new Map<string, number>();
   private readonly queue = new Map<string, number>();
   private readonly rooms = new Map<string, Room>();
@@ -267,10 +296,12 @@ export class Game {
         PLAYER_START_LEAGUE,
         openingElo(gate.stats),
         PLAYER_START_FANS,
-        START_CASH,
+        START_CASH + (account.pending_coins ?? 0),
         now,
         now,
       );
+    this.db.prepare('UPDATE accounts SET pending_coins = 0 WHERE id = ?').run(accountId);
+    this.db.prepare('UPDATE wrestlers SET coin_accrued_at = ? WHERE id = ?').run(now, id);
     this.news(`${gate.ringName} walks into The Yard.`);
     this.notify();
   }
@@ -339,7 +370,8 @@ export class Game {
   challenge(accountId: string, targetId: string, titleId: TitleId | null, stake: number): void {
     const row = this.requireActive(accountId);
     const target = this.requireBookable(targetId);
-    this.assertStake(stake);
+    const minimum = this.stakeFloor(target.id);
+    this.assertStake(stake, minimum);
     if (row.id === target.id) throw new GameError('Pick someone else.');
     if (!this.isOnline(target.account_id)) throw new GameError('That wrestler is offline.');
     if (!this.reachable(row).includes(target.league_id)) throw new GameError('That league is not open to you right now.');
@@ -388,7 +420,7 @@ export class Game {
       const other = this.wrestler(otherId);
       if (!other || !pool.includes(other.league_id)) continue;
       if (!this.reachable(other).includes(row.league_id)) continue;
-      if (other.cash < stake) continue;
+      if (other.cash < stake || stake < this.stakeFloor(other.id) || stake < this.stakeFloor(row.id)) continue;
       this.queue.delete(row.id);
       this.queue.delete(otherId);
       this.startMatch(row.id, otherId, stake, null, false);
@@ -419,21 +451,31 @@ export class Game {
       .prepare('SELECT wrestler_id FROM bell_entries WHERE bell_date = ? AND slot = ? AND wrestler_id = ?')
       .get(today, slot, row.id);
     if (existing) throw new GameError('You are already entered.');
-    const check = canAfford(row.cash, MIN_STAKE);
+    const title = TITLES.find((item) => item.leagueId === row.league_id && !item.id.startsWith('tag-'));
+    const floor = title && this.holder(title.id) ? CHAMPION_STAKE : MIN_STAKE;
+    const check = canAfford(row.cash, floor);
     if (!check.ok) throw new GameError(check.message);
-    this.addCash(row.id, -MIN_STAKE);
+    this.addCash(row.id, -floor);
     this.db
       .prepare('INSERT INTO bell_entries (bell_date, slot, wrestler_id, stake) VALUES (?, ?, ?, ?)')
-      .run(today, slot, row.id, MIN_STAKE);
+      .run(today, slot, row.id, floor);
     this.notify();
   }
 
-  pick(accountId: string, strategy: Strategy): void {
+  pick(accountId: string, strategy: Strategy, tag = false): void {
     const row = this.requireActive(accountId);
     const room = this.roomFor(row.id);
     if (!room || room.phase !== 'picking') throw new GameError('There is no strategy to lock.');
     if (!['aggressive_brawl', 'technical_counter', 'high_risk_flyer'].includes(strategy)) {
       throw new GameError('Pick a strategy.');
+    }
+    if (room.tag) {
+      room.pickMap[row.id] = strategy;
+      if (tag) room.pickMap[`${row.id}:tag`] = strategy;
+      const ids = [room.redId, room.tag.redB, room.blueId, room.tag.blueB];
+      if (ids.every((id) => room.pickMap[id])) this.resolveRound(room.id);
+      else this.notify();
+      return;
     }
     const side = room.redId === row.id ? 'red' : 'blue';
     room.picks[side] = strategy;
@@ -449,6 +491,9 @@ export class Game {
     while (room.phase !== 'done' && guard < 40) {
       room.picks.red = 'aggressive_brawl';
       room.picks.blue = 'aggressive_brawl';
+      if (room.tag) {
+        for (const id of [room.redId, room.tag.redB, room.blueId, room.tag.blueB]) room.pickMap[id] = 'aggressive_brawl';
+      }
       this.resolveRound(room.id);
       guard += 1;
     }
@@ -646,6 +691,7 @@ export class Game {
 
   world(accountId: string): World {
     this.runTick();
+    this.accrue(accountId);
     const account = this.account(accountId);
     const meRow = this.refreshEnergy(this.activeRow(accountId));
     const admin = this.isAdmin(account);
@@ -689,6 +735,11 @@ export class Game {
         .reverse(),
       notice,
       feed: this.feed(meRow?.id ?? '', admin),
+      rewards: this.rewardOffer(accountId),
+      banner: this.cardFor('banner'),
+      presentedBy: this.cardFor('presented')?.name ?? null,
+      tag: this.tagCard(meRow?.id),
+      tagInvites: meRow ? this.tagInvites(meRow.id) : [],
     };
   }
 
@@ -696,6 +747,7 @@ export class Game {
     const today = zoneDate(this.opts.now());
     let changed = this.catchUp(today);
     if (this.resolveBells(today)) changed = true;
+    if (this.resolveTagBells(today)) changed = true;
     return changed;
   }
 
@@ -816,6 +868,8 @@ export class Game {
       round: 1,
       deadline: this.now() + ROUND_MS,
       picks: {},
+      pickMap: {},
+      tag: null,
       missed: [],
       nets: {},
       summary: '',
@@ -834,6 +888,10 @@ export class Game {
   private resolveRound(roomId: string): void {
     const room = this.rooms.get(roomId);
     if (!room || room.phase !== 'picking') return;
+    if (room.tag) {
+      this.resolveTagRound(room);
+      return;
+    }
     const redPick = room.picks.red ?? MISSED_STRATEGY;
     const bluePick = room.picks.blue ?? MISSED_STRATEGY;
     if (!room.picks.red) room.missed.push(room.redId);
@@ -1124,9 +1182,9 @@ export class Game {
     if (recent[0] && now - recent[0].created_at < POST_GAP_MS) throw new GameError('Give the room a second. You can post again shortly.');
   }
 
-  private assertStake(stake: number): void {
-    if (!Number.isInteger(stake) || stake < MIN_STAKE || stake % MIN_STAKE !== 0) {
-      throw new GameError(`The stake starts at ${MIN_STAKE} and moves in steps of ${MIN_STAKE}.`);
+  private assertStake(stake: number, minimum = MIN_STAKE): void {
+    if (!Number.isInteger(stake) || stake < minimum || stake % MIN_STAKE !== 0) {
+      throw new GameError(`The stake starts at ${minimum} and moves in steps of ${MIN_STAKE}.`);
     }
   }
 
@@ -1288,7 +1346,7 @@ export class Game {
       draws: row.draws,
       online: this.isOnline(row.account_id),
       retired: row.retired === 1,
-      champion: TITLES.some((title) => this.holder(title.id)?.id === row.id),
+      champion: this.isChampion(row.id),
       votesLeft: !viewerId || viewerId === row.id || row.retired ? null : Math.max(0, VOTES_PER_DAY - used),
     };
     if (admin) {
@@ -1314,19 +1372,24 @@ export class Game {
       isAdmin: admin,
       ban: this.banView(account),
       flagCount: account.flag_count,
+      coinRate: this.coinRate(row.id),
+      accountId: account.id,
     };
   }
 
   private titleViews(): TitleView[] {
     return TITLES.map((title) => {
-      const holder = this.holder(title.id);
+      const held = this.holderRef(title.id);
+      const holder = held ? this.wrestler(held) : undefined;
+      const team = held ? this.teamById(held) : undefined;
+      const sponsor = this.cardFor('title', title.id);
       return {
         id: title.id,
         division: title.division,
-        belt: title.belt,
+        belt: sponsor?.label || title.belt,
         leagueId: title.leagueId,
-        holderId: holder?.id ?? null,
-        holderName: holder?.ring_name ?? null,
+        holderId: holder?.id ?? team?.id ?? null,
+        holderName: holder?.ring_name ?? team?.name ?? null,
       };
     });
   }
@@ -1392,8 +1455,15 @@ export class Game {
   private matchView(wrestlerId: string): MatchView | null {
     const room = this.roomFor(wrestlerId);
     if (!room) return null;
-    const youAre = room.redId === wrestlerId ? 'red' : 'blue';
+    const youAre = room.tag
+      ? wrestlerId === room.redId || wrestlerId === room.tag.redB
+        ? 'red'
+        : 'blue'
+      : room.redId === wrestlerId
+        ? 'red'
+        : 'blue';
     const opponentId = youAre === 'red' ? room.blueId : room.redId;
+    const partnerId = room.tag ? (youAre === 'red' ? (wrestlerId === room.redId ? room.tag.redB : room.redId) : wrestlerId === room.blueId ? room.tag.blueB : room.blueId) : null;
     const opponent = this.wrestler(opponentId);
     const you = room.snapshot[youAre];
     const them = room.snapshot[youAre === 'red' ? 'blue' : 'red'];
@@ -1406,10 +1476,11 @@ export class Game {
       youAre,
       stake: room.stake,
       titleName: TITLES.find((title) => title.id === room.titleId)?.belt ?? null,
+      partnerName: partnerId ? (this.wrestler(partnerId)?.ring_name ?? null) : null,
       phase: room.phase,
       round: room.round,
       deadline: room.deadline,
-      yourPick: room.picks[youAre] ?? null,
+      yourPick: room.tag ? (room.pickMap[wrestlerId] ?? null) : (room.picks[youAre] ?? null),
       events: room.events.map((event) => ({
         index: event.index,
         text: event.text,
@@ -1475,6 +1546,603 @@ export class Game {
         createdAt: row.created_at,
       };
     });
+  }
+
+  private resolveTagRound(room: Room): void {
+    const tag = room.tag;
+    if (!tag) return;
+    if (room.round % 2 === 0) {
+      this.swapLegal(room, 'red');
+      this.swapLegal(room, 'blue');
+    }
+    if (room.pickMap[`${tag.redLegal}:tag`]) this.swapLegal(room, 'red');
+    if (room.pickMap[`${tag.blueLegal}:tag`]) this.swapLegal(room, 'blue');
+    const played = playLiveRound(
+      room.snapshot,
+      room.pickMap[tag.redLegal] ?? MISSED_STRATEGY,
+      room.pickMap[tag.blueLegal] ?? MISSED_STRATEGY,
+    );
+    room.snapshot = played.snapshot;
+    room.events.push(...played.events);
+    room.pickMap = {};
+    if (played.snapshot.finished) this.finishTagRoom(room);
+    else {
+      room.round += 1;
+      room.deadline = this.now() + ROUND_MS;
+      this.arm(room);
+    }
+    this.notify();
+  }
+
+  private swapLegal(room: Room, side: 'red' | 'blue'): void {
+    const tag = room.tag;
+    if (!tag) return;
+    const current = side === 'red' ? tag.redLegal : tag.blueLegal;
+    const nextId = side === 'red' ? (current === room.redId ? tag.redB : room.redId) : current === room.blueId ? tag.blueB : room.blueId;
+    const row = this.wrestler(nextId);
+    if (!row) return;
+    const engine = this.engineOf(row);
+    const dummy: Wrestler = { ...engine, id: 'ringlox-legal-dummy', ringName: 'Dummy', nickname: 'Dummy' };
+    const probe = openLiveMatch(engine, dummy, 1);
+    room.snapshot[side] = probe.snapshot.red;
+    if (side === 'red') tag.redLegal = nextId;
+    else tag.blueLegal = nextId;
+  }
+
+  private finishTagRoom(room: Room): void {
+    const tag = room.tag;
+    if (!tag) return;
+    room.phase = 'done';
+    const draw = room.snapshot.method === 'time_limit_draw';
+    const winner = room.snapshot.winnerId;
+    const redIds = [room.redId, tag.redB];
+    const blueIds = [room.blueId, tag.blueB];
+    const redWon = Boolean(winner && redIds.includes(winner));
+    const blueWon = Boolean(winner && blueIds.includes(winner));
+    const reds = redIds.map((id) => this.wrestler(id)).filter((row): row is WrestlerRow => Boolean(row));
+    const blues = blueIds.map((id) => this.wrestler(id)).filter((row): row is WrestlerRow => Boolean(row));
+    for (const row of reds) {
+      const other = blues[0];
+      if (!other) continue;
+      const next = nextElo(row.elo, other.elo, draw ? 0.5 : redWon ? 1 : 0);
+      this.pay(room, row, other, next, 0, draw, draw ? null : redWon ? row.id : other.id);
+    }
+    for (const row of blues) {
+      const other = reds[0];
+      if (!other) continue;
+      const next = nextElo(row.elo, other.elo, draw ? 0.5 : blueWon ? 1 : 0);
+      this.pay(room, row, other, next, 0, draw, draw ? null : blueWon ? row.id : other.id);
+    }
+    if (draw) {
+      this.bumpTeam(tag.redTeam, 'draw');
+      this.bumpTeam(tag.blueTeam, 'draw');
+    } else if (redWon) {
+      this.bumpTeam(tag.redTeam, 'win');
+      this.bumpTeam(tag.blueTeam, 'loss');
+      if (room.titleId) this.db.prepare('UPDATE titles SET holder_id = ? WHERE id = ?').run(tag.redTeam, room.titleId);
+    } else if (blueWon) {
+      this.bumpTeam(tag.blueTeam, 'win');
+      this.bumpTeam(tag.redTeam, 'loss');
+      if (room.titleId) this.db.prepare('UPDATE titles SET holder_id = ? WHERE id = ?').run(tag.blueTeam, room.titleId);
+    }
+    this.db.prepare(`UPDATE matches SET status = 'done' WHERE id = ?`).run(room.id);
+    const redName = this.teamById(tag.redTeam)?.name ?? 'Red';
+    const blueName = this.teamById(tag.blueTeam)?.name ?? 'Blue';
+    room.summary = draw ? `${redName} and ${blueName} wrestle to a draw.` : `${redWon ? redName : blueName} win the tag match.`;
+    this.news(room.summary);
+  }
+
+  stakeFloor(wrestlerId: string): number {
+    return this.isChampion(wrestlerId) ? CHAMPION_STAKE : MIN_STAKE;
+  }
+
+  private isChampion(wrestlerId: string): boolean {
+    const team = this.teamOf(wrestlerId);
+    return TITLES.some((title) => {
+      const held = this.holderRef(title.id);
+      return held === wrestlerId || Boolean(team && held === team.id);
+    });
+  }
+
+  private coinRate(wrestlerId: string): number {
+    return this.isChampion(wrestlerId) ? 6 : 2;
+  }
+
+  private holderRef(titleId: string): string | null {
+    const row = this.db.prepare('SELECT holder_id FROM titles WHERE id = ?').get(titleId) as { holder_id: string | null } | undefined;
+    return row?.holder_id ?? null;
+  }
+
+  private accrue(accountId: string): void {
+    const row = this.activeRow(accountId);
+    if (!row) return;
+    if (!row.coin_accrued_at) {
+      this.db.prepare('UPDATE wrestlers SET coin_accrued_at = ? WHERE id = ?').run(this.now(), row.id);
+      return;
+    }
+    const elapsed = Math.min(Math.max(0, this.now() - row.coin_accrued_at), OFFLINE_CAP_MS);
+    const hours = Math.floor(elapsed / HOUR_MS);
+    if (hours <= 0) return;
+    const champion = this.isChampion(row.id);
+    const requested = hours * this.coinRate(row.id);
+    if (champion) this.addCash(row.id, requested);
+    else this.grantFree(row.id, requested);
+    this.db.prepare('UPDATE wrestlers SET coin_accrued_at = ? WHERE id = ?').run(this.now() - (elapsed % HOUR_MS), row.id);
+  }
+
+  /** Free coins stop at the cap. Returns what was actually added. Champions do not use this for hourly pay. */
+  private grantFree(wrestlerId: string, requested: number): number {
+    const row = this.wrestler(wrestlerId);
+    if (!row || requested <= 0) return 0;
+    const room = Math.max(0, this.freeCap() - row.cash);
+    const grant = Math.min(requested, room);
+    if (grant > 0) this.addCash(wrestlerId, grant);
+    return grant;
+  }
+
+  freeCap(): number {
+    const value = Number(this.meta('free_coin_cap') ?? 300);
+    return Number.isInteger(value) && value > 0 ? value : 300;
+  }
+
+  /** Purchased coins ignore the free-coin cap. A store receipt check should call this later. */
+  grantPurchasedCoins(accountId: string, amount: number): void {
+    if (!Number.isInteger(amount) || amount < 1) throw new GameError('Purchase amount has to be a whole number of coins.');
+    const wrestler = this.activeRow(accountId);
+    if (wrestler) this.addCash(wrestler.id, amount);
+    else this.db.prepare('UPDATE accounts SET pending_coins = pending_coins + ? WHERE id = ?').run(amount, accountId);
+    this.notify();
+  }
+
+  rewardOffer(accountId: string): RewardOffer {
+    const today = zoneDate(this.opts.now());
+    const used = (this.db.prepare('SELECT COUNT(*) AS n FROM ad_rewards WHERE account_id = ? AND zone_date = ?').get(accountId, today) as { n: number }).n;
+    const cap = this.rewardCap();
+    const sponsor = this.sponsorRow('rewarded');
+    const wrestler = this.activeRow(accountId);
+    const freeCap = this.freeCap();
+    return {
+      reward: this.rewardAmount(),
+      cap,
+      remaining: Math.max(0, cap - used),
+      freeCap,
+      freeCapped: Boolean(wrestler && !this.isChampion(wrestler.id) && wrestler.cash >= freeCap),
+      mode: sponsor ? 'sponsor' : 'admob',
+      sponsor: sponsor ? this.sponsorCard(sponsor) : null,
+    };
+  }
+
+  rewardAmount(): number {
+    const value = Number(this.meta('reward_coins') ?? 5);
+    return Number.isInteger(value) && value > 0 ? value : 5;
+  }
+
+  rewardCap(): number {
+    const value = Number(this.meta('reward_daily_cap') ?? 5);
+    return Number.isInteger(value) && value > 0 ? value : 5;
+  }
+
+  setRewardSettings(accountId: string, coins: number, cap: number, freeCap = this.freeCap()): void {
+    this.assertAdmin(accountId);
+    if (!Number.isInteger(coins) || coins < 1 || coins > 1000) throw new GameError('Reward coins must be from 1 to 1000.');
+    if (!Number.isInteger(cap) || cap < 1 || cap > 50) throw new GameError('The daily cap must be from 1 to 50.');
+    if (!Number.isInteger(freeCap) || freeCap < 50 || freeCap > 100000) throw new GameError('The free coin cap must be at least 50.');
+    this.setMeta('reward_coins', String(coins));
+    this.setMeta('reward_daily_cap', String(cap));
+    this.setMeta('free_coin_cap', String(freeCap));
+    this.notify();
+  }
+
+  creditCoins(accountId: string, transactionId: string, source: string): { credited: boolean; reason: string } {
+    if (!this.db.prepare('SELECT id FROM accounts WHERE id = ?').get(accountId)) return { credited: false, reason: 'missing' };
+    const today = zoneDate(this.opts.now());
+    try {
+      const result = this.db.transaction(() => {
+        const existing = this.db.prepare('SELECT transaction_id FROM ad_rewards WHERE transaction_id = ?').get(transactionId);
+        if (existing) return { credited: false, reason: 'duplicate' };
+        const used = (this.db.prepare('SELECT COUNT(*) AS n FROM ad_rewards WHERE account_id = ? AND zone_date = ?').get(accountId, today) as { n: number }).n;
+        if (used >= this.rewardCap()) return { credited: false, reason: 'cap' };
+        const amount = this.rewardAmount();
+        const wrestler = this.activeRow(accountId);
+        this.db
+          .prepare('INSERT INTO ad_rewards (transaction_id, account_id, amount, source, zone_date, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(transactionId, accountId, amount, source, today, this.now());
+        if (wrestler) this.addCash(wrestler.id, amount);
+        else this.db.prepare('UPDATE accounts SET pending_coins = pending_coins + ? WHERE id = ?').run(amount, accountId);
+        return { credited: true, reason: 'ok' };
+      })();
+      if (result.credited) this.notify();
+      return result;
+    } catch {
+      return { credited: false, reason: 'duplicate' };
+    }
+  }
+
+  async applySsv(rawQuery: string): Promise<{ status: number; credited: boolean; reason: string }> {
+    const keys = this.ssvKeys ?? (await fetchGoogleSsvKeys().catch(() => [] as SsvKey[]));
+    const verified = verifyAdmobQuery(rawQuery, keys);
+    if (!verified.ok) return { status: 400, credited: false, reason: verified.reason };
+    const result = this.creditCoins(verified.userId, `admob:${verified.transactionId}`, 'admob');
+    return { status: 200, credited: result.credited, reason: result.reason };
+  }
+
+  private sponsorRow(slot: string, titleId?: string): SponsorAdminRow | undefined {
+    if (titleId) {
+      return this.db
+        .prepare(`SELECT * FROM sponsors WHERE slot = 'title' AND enabled = 1 AND title_id = ? ORDER BY created_at DESC LIMIT 1`)
+        .get(titleId) as SponsorAdminRow | undefined;
+    }
+    return this.db
+      .prepare('SELECT * FROM sponsors WHERE slot = ? AND enabled = 1 ORDER BY created_at DESC LIMIT 1')
+      .get(slot) as SponsorAdminRow | undefined;
+  }
+
+  private sponsorCard(row: SponsorAdminRow): SponsorCard {
+    return {
+      id: row.id,
+      name: row.name,
+      logoUrl: row.logo_url,
+      linkUrl: row.link_url,
+      label: row.label,
+      mediaUrl: row.media_url,
+      mediaKind: row.media_kind === 'video' || row.media_kind === 'image' ? row.media_kind : null,
+    };
+  }
+
+  private cardFor(slot: 'banner' | 'presented' | 'rewarded' | 'title', titleId?: string): SponsorCard | null {
+    const row = this.sponsorRow(slot, titleId);
+    return row ? this.sponsorCard(row) : null;
+  }
+
+  saveSponsor(accountId: string, input: {
+    id?: string;
+    name: string;
+    logoUrl?: string | null;
+    linkUrl?: string | null;
+    slot: 'title' | 'banner' | 'presented' | 'rewarded';
+    titleId?: string | null;
+    label?: string | null;
+    mediaUrl?: string | null;
+    mediaKind?: 'image' | 'video' | null;
+    enabled?: boolean;
+    logoData?: string | null;
+  }): string {
+    this.assertAdmin(accountId);
+    const name = input.name.trim();
+    if (name.length < 2 || name.length > 40) throw new GameError('Sponsor name needs 2 to 40 characters.');
+    this.screen(this.account(accountId), 'sponsor', name);
+    if (!['title', 'banner', 'presented', 'rewarded'].includes(input.slot)) throw new GameError('Unknown sponsor slot.');
+    let logoUrl = input.logoUrl ?? null;
+    if (input.logoData) logoUrl = this.writeUpload(input.logoData, newId('logo'));
+    const id = input.id || newId('spon');
+    if (input.enabled) {
+      this.db.prepare('UPDATE sponsors SET enabled = 0 WHERE slot = ? AND (? IS NULL OR title_id = ?)').run(input.slot, input.titleId ?? null, input.titleId ?? null);
+    }
+    this.db
+      .prepare(
+        `INSERT INTO sponsors (id, name, logo_url, link_url, slot, title_id, label, media_url, media_kind, enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name, logo_url = excluded.logo_url, link_url = excluded.link_url, slot = excluded.slot,
+           title_id = excluded.title_id, label = excluded.label, media_url = excluded.media_url, media_kind = excluded.media_kind,
+           enabled = excluded.enabled`,
+      )
+      .run(id, name, logoUrl, input.linkUrl ?? null, input.slot, input.titleId ?? null, input.label ?? null, input.mediaUrl ?? null, input.mediaKind ?? null, input.enabled ? 1 : 0, this.now());
+    this.notify();
+    return id;
+  }
+
+  setSponsorEnabled(accountId: string, sponsorId: string, enabled: boolean): void {
+    this.assertAdmin(accountId);
+    const row = this.db.prepare('SELECT * FROM sponsors WHERE id = ?').get(sponsorId) as SponsorAdminRow | undefined;
+    if (!row) throw new GameError('That sponsor is gone.');
+    if (enabled) {
+      this.db
+        .prepare(`UPDATE sponsors SET enabled = 0 WHERE slot = ? AND id != ? AND COALESCE(title_id, '') = COALESCE(?, '')`)
+        .run(row.slot, sponsorId, row.title_id);
+    }
+    this.db.prepare('UPDATE sponsors SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, sponsorId);
+    this.notify();
+  }
+
+  sponsorAdminList(accountId: string): SponsorAdmin[] {
+    this.assertAdmin(accountId);
+    return (this.db.prepare('SELECT * FROM sponsors ORDER BY created_at DESC').all() as SponsorAdminRow[]).map((row) => ({
+      ...this.sponsorCard(row),
+      slot: row.slot as SponsorAdmin['slot'],
+      titleId: row.title_id,
+      enabled: row.enabled === 1,
+      impressions: row.impressions,
+      clicks: row.clicks,
+    }));
+  }
+
+  recordSponsor(accountId: string, sponsorId: string, kind: 'impression' | 'click'): void {
+    this.requireActive(accountId);
+    const today = zoneDate(this.opts.now());
+    const inserted = this.db
+      .prepare('INSERT OR IGNORE INTO sponsor_events (sponsor_id, account_id, kind, zone_date) VALUES (?, ?, ?, ?)')
+      .run(sponsorId, accountId, kind, today);
+    if (inserted.changes > 0) {
+      const column = kind === 'click' ? 'clicks' : 'impressions';
+      this.db.prepare(`UPDATE sponsors SET ${column} = ${column} + 1 WHERE id = ?`).run(sponsorId);
+    }
+  }
+
+  startSponsorReward(accountId: string): { token: string; seconds: number } {
+    const sponsor = this.sponsorRow('rewarded');
+    if (!sponsor) throw new GameError('No sponsor is in the rewarded slot.');
+    if (this.rewardOffer(accountId).remaining <= 0) throw new GameError('Daily coin limit reached.');
+    const token = newId('watch');
+    this.db.prepare('INSERT INTO sponsor_watches (token, account_id, sponsor_id, created_at, redeemed) VALUES (?, ?, ?, ?, 0)').run(token, accountId, sponsor.id, this.now());
+    return { token, seconds: SPONSOR_WATCH_MS / 1000 };
+  }
+
+  completeSponsorReward(accountId: string, token: string): { credited: boolean; reason: string } {
+    const row = this.db.prepare('SELECT * FROM sponsor_watches WHERE token = ?').get(token) as
+      | { token: string; account_id: string; created_at: number; redeemed: number }
+      | undefined;
+    if (!row || row.account_id !== accountId || row.redeemed) throw new GameError('That reward is no longer available.');
+    if (this.now() - row.created_at < SPONSOR_WATCH_MS) throw new GameError('Stay with the sponsor a moment longer.');
+    const result = this.creditCoins(accountId, `sponsor:${token}`, 'sponsor');
+    this.db.prepare('UPDATE sponsor_watches SET redeemed = 1 WHERE token = ?').run(token);
+    return result;
+  }
+
+  private writeUpload(data: string, name: string): string {
+    const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(data);
+    if (!match) throw new GameError('Upload a png, jpeg, or webp image.');
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length > 1_500_000) throw new GameError('That image is too large.');
+    const dir = join(process.cwd(), 'data', 'uploads');
+    mkdirSync(dir, { recursive: true });
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const file = `${name}.${ext}`;
+    writeFileSync(join(dir, file), buffer);
+    return `/sponsors/media/${file}`;
+  }
+
+  inviteTag(accountId: string, targetId: string, name: string): void {
+    const row = this.requireActive(accountId);
+    const target = this.requireBookable(targetId);
+    if (row.league_id !== target.league_id) throw new GameError('Tag partners have to share a league.');
+    if (this.teamOf(row.id) || this.teamOf(target.id)) throw new GameError('One of you is already on a team.');
+    const teamName = name.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9' .]{2,28}$/.test(teamName)) throw new GameError('Team name needs 3 to 28 letters.');
+    this.screen(this.account(accountId), 'team', teamName);
+    this.db.prepare(`UPDATE tag_invites SET status = 'cancelled' WHERE from_id = ? AND status = 'pending'`).run(row.id);
+    this.db
+      .prepare(`INSERT INTO tag_invites (id, from_id, to_id, name, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)`)
+      .run(newId('inv'), row.id, target.id, teamName, this.now());
+    this.notify();
+  }
+
+  respondTag(accountId: string, inviteId: string, accept: boolean): void {
+    const row = this.requireActive(accountId);
+    const invite = this.db.prepare('SELECT * FROM tag_invites WHERE id = ?').get(inviteId) as
+      | { id: string; from_id: string; to_id: string; name: string; status: string }
+      | undefined;
+    if (!invite || invite.status !== 'pending' || invite.to_id !== row.id) throw new GameError('That invite is gone.');
+    if (!accept) {
+      this.db.prepare(`UPDATE tag_invites SET status = 'declined' WHERE id = ?`).run(inviteId);
+      this.notify();
+      return;
+    }
+    if (this.teamOf(row.id) || this.teamOf(invite.from_id)) throw new GameError('One of you is already on a team.');
+    const from = this.wrestler(invite.from_id);
+    if (!from) throw new GameError('That wrestler is not on the card.');
+    const teamId = newId('team');
+    this.db.prepare('INSERT INTO tag_teams (id, name, league_id, created_at) VALUES (?, ?, ?, ?)').run(teamId, invite.name, from.league_id, this.now());
+    this.db.prepare('INSERT INTO tag_members (team_id, wrestler_id) VALUES (?, ?)').run(teamId, from.id);
+    this.db.prepare('INSERT INTO tag_members (team_id, wrestler_id) VALUES (?, ?)').run(teamId, row.id);
+    this.db.prepare(`UPDATE tag_invites SET status = 'accepted' WHERE id = ?`).run(inviteId);
+    this.news(`${invite.name} is a new tag team.`);
+    this.notify();
+  }
+
+  leaveTag(accountId: string): void {
+    const row = this.requireActive(accountId);
+    const team = this.teamOf(row.id);
+    if (!team) throw new GameError('You are not on a tag team.');
+    this.disband(team.id);
+    this.notify();
+  }
+
+  challengeTag(accountId: string, targetTeamId: string, stake: number, titleId: TitleId | null): void {
+    const row = this.requireActive(accountId);
+    const mine = this.teamOf(row.id);
+    const theirs = this.teamById(targetTeamId);
+    if (!mine || !theirs || mine.id === theirs.id || theirs.disbanded) throw new GameError('Pick another tag team.');
+    const foes = this.members(theirs.id);
+    const floor = foes.some((member) => this.isChampion(member.id)) ? CHAMPION_STAKE : MIN_STAKE;
+    this.assertStake(stake, floor);
+    for (const member of [...this.members(mine.id), ...foes]) {
+      if (!this.isOnline(member.account_id)) throw new GameError('All four wrestlers have to be online.');
+      if (member.cash < stake) throw new GameError(`Each partner needs ${stake} coins on the table.`);
+    }
+    this.db
+      .prepare(`INSERT INTO tag_challenges (id, from_team, to_team, title_id, stake, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)`)
+      .run(newId('tch'), mine.id, theirs.id, titleId, stake, this.now());
+    this.notify();
+  }
+
+  respondTagMatch(accountId: string, challengeId: string, accept: boolean): void {
+    const row = this.requireActive(accountId);
+    const challenge = this.db.prepare('SELECT * FROM tag_challenges WHERE id = ?').get(challengeId) as
+      | { id: string; from_team: string; to_team: string; title_id: TitleId | null; stake: number; status: string }
+      | undefined;
+    const mine = this.teamOf(row.id);
+    if (!challenge || challenge.status !== 'pending' || !mine || mine.id !== challenge.to_team) throw new GameError('That tag challenge is gone.');
+    if (!accept) {
+      this.db.prepare(`UPDATE tag_challenges SET status = 'declined' WHERE id = ?`).run(challengeId);
+      this.notify();
+      return;
+    }
+    this.db.prepare(`UPDATE tag_challenges SET status = 'accepted' WHERE id = ?`).run(challengeId);
+    this.startTagMatch(challenge.from_team, challenge.to_team, challenge.stake, challenge.title_id, false);
+  }
+
+  private startTagMatch(redTeam: string, blueTeam: string, stake: number, titleId: TitleId | null, escrowed: boolean): void {
+    const reds = this.members(redTeam);
+    const blues = this.members(blueTeam);
+    if (reds.length < 2 || blues.length < 2) throw new GameError('A tag match needs two teams of two.');
+    const floor = Math.max(...[...reds, ...blues].map((member) => this.stakeFloor(member.id)));
+    if (stake < floor) throw new GameError(`The stake starts at ${floor} and moves in steps of ${MIN_STAKE}.`);
+    if (!escrowed) {
+      for (const member of [...reds, ...blues]) {
+        if (member.cash < stake) throw new GameError(`Each partner needs ${stake} coins on the table.`);
+        this.addCash(member.id, -stake);
+      }
+    }
+    const id = newId('match');
+    this.db.prepare('INSERT INTO matches (id, red_id, blue_id, stake, title_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, reds[0].id, blues[0].id, stake, titleId, 'live', this.now());
+    const opened = openLiveMatch(this.engineOf(reds[0]), this.engineOf(blues[0]), randomInt(1, 2147483646));
+    const room: Room = {
+      id,
+      redId: reds[0].id,
+      blueId: blues[0].id,
+      stake,
+      titleId,
+      snapshot: opened.snapshot,
+      events: opened.events,
+      phase: 'picking',
+      round: 1,
+      deadline: this.now() + ROUND_MS,
+      picks: {},
+      pickMap: {},
+      tag: { redTeam, blueTeam, redB: reds[1].id, blueB: blues[1].id, redLegal: reds[0].id, blueLegal: blues[0].id },
+      missed: [],
+      nets: {},
+      summary: '',
+    };
+    this.rooms.set(id, room);
+    for (const member of [...reds, ...blues]) {
+      this.seat.set(member.id, id);
+      this.clearBuff(member.id);
+    }
+    this.arm(room);
+    this.notify();
+  }
+
+  private resolveTagBells(today: string): boolean {
+    let changed = false;
+    for (const leagueId of LEAGUE_IDS) {
+      const title = TITLES.find((item) => item.leagueId === leagueId && item.id.startsWith('tag-'));
+      if (!title) continue;
+      for (const slot of BELL_SLOTS) {
+        if (this.now() < slotStartMs(today, slot.hour)) continue;
+        const id = `${today}:${leagueId}:tag-${slot.id}`;
+        if (this.db.prepare('SELECT id FROM bell_results WHERE id = ?').get(id)) continue;
+        const rows = this.db
+          .prepare('SELECT wrestler_id, stake FROM bell_entries WHERE bell_date = ? AND slot = ?')
+          .all(today, `tag-${slot.id}`) as { wrestler_id: string; stake: number }[];
+        const entrants = rows
+          .map((entry) => ({ entry, team: this.teamById(entry.wrestler_id) }))
+          .filter((item) => item.team && item.team.league_id === leagueId && !item.team.disbanded);
+        const held = this.holderRef(title.id);
+        const plan = planBell(
+          held,
+          entrants.map(({ team }) => ({
+            id: team!.id,
+            standing: this.teamStanding(team!.id),
+            online: this.members(team!.id).every((member) => this.isOnline(member.account_id)),
+          })),
+        );
+        const stakeOf = new Map(entrants.map(({ entry }) => [entry.wrestler_id, entry.stake]));
+        for (const refundId of plan.refundIds) this.refundTeam(refundId, stakeOf.get(refundId) ?? MIN_STAKE);
+        if (plan.forfeit) {
+          this.refundTeam(plan.forfeit.winnerId, (stakeOf.get(plan.forfeit.winnerId) ?? MIN_STAKE) * 2);
+          this.db.prepare('UPDATE titles SET holder_id = ? WHERE id = ?').run(plan.forfeit.winnerId, title.id);
+        }
+        if (plan.vacate) this.db.prepare('UPDATE titles SET holder_id = NULL WHERE id = ?').run(title.id);
+        this.db.prepare('INSERT INTO bell_results (id, bell_date, slot, league_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, today, `tag-${slot.id}`, leagueId, plan.note, this.now());
+        if (plan.match) this.startTagMatch(plan.match.redId, plan.match.blueId, stakeOf.get(plan.match.redId) ?? MIN_STAKE, title.id, true);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  enterTagBell(accountId: string, slot: BellSlotId): void {
+    const row = this.requireActive(accountId);
+    const team = this.teamOf(row.id);
+    if (!team) throw new GameError('Form a tag team first.');
+    const title = TITLES.find((item) => item.leagueId === team.league_id && item.id.startsWith('tag-'));
+    const floor = title && this.holderRef(title.id) ? CHAMPION_STAKE : MIN_STAKE;
+    const members = this.members(team.id);
+    for (const member of members) {
+      if (member.cash < floor) throw new GameError(`Each partner needs ${floor} coins on the table.`);
+    }
+    const today = zoneDate(this.opts.now());
+    const spec = BELL_SLOTS.find((item) => item.id === slot);
+    if (!spec || this.now() >= slotStartMs(today, spec.hour)) throw new GameError('That bell has already been called.');
+    if (this.db.prepare('SELECT 1 FROM bell_entries WHERE bell_date = ? AND slot = ? AND wrestler_id = ?').get(today, `tag-${slot}`, team.id)) {
+      throw new GameError('Your team is already entered.');
+    }
+    for (const member of members) this.addCash(member.id, -floor);
+    this.db.prepare('INSERT INTO bell_entries (bell_date, slot, wrestler_id, stake) VALUES (?, ?, ?, ?)').run(today, `tag-${slot}`, team.id, floor);
+    this.notify();
+  }
+
+  private refundTeam(teamId: string, amountEach: number): void {
+    for (const member of this.members(teamId)) this.addCash(member.id, amountEach);
+  }
+
+  private teamStanding(teamId: string): number {
+    return this.members(teamId).reduce((sum, member) => sum + standingScore(member.elo, member.fans), 0);
+  }
+
+  private bumpTeam(teamId: string, outcome: 'win' | 'loss' | 'draw'): void {
+    const column = outcome === 'win' ? 'wins' : outcome === 'loss' ? 'losses' : 'draws';
+    this.db.prepare(`UPDATE tag_teams SET ${column} = ${column} + 1 WHERE id = ?`).run(teamId);
+  }
+
+  teamOf(wrestlerId: string): { id: string; name: string; league_id: LeagueId; wins: number; losses: number; draws: number; disbanded: number } | undefined {
+    return this.db
+      .prepare(
+        `SELECT t.* FROM tag_teams t JOIN tag_members m ON m.team_id = t.id WHERE m.wrestler_id = ? AND t.disbanded = 0`,
+      )
+      .get(wrestlerId) as { id: string; name: string; league_id: LeagueId; wins: number; losses: number; draws: number; disbanded: number } | undefined;
+  }
+
+  private teamById(id: string): { id: string; name: string; league_id: LeagueId; wins: number; losses: number; draws: number; disbanded: number } | undefined {
+    return this.db.prepare('SELECT * FROM tag_teams WHERE id = ?').get(id) as { id: string; name: string; league_id: LeagueId; wins: number; losses: number; draws: number; disbanded: number } | undefined;
+  }
+
+  private members(teamId: string): WrestlerRow[] {
+    const ids = this.db.prepare('SELECT wrestler_id FROM tag_members WHERE team_id = ? ORDER BY wrestler_id').all(teamId) as { wrestler_id: string }[];
+    return ids.map((row) => this.wrestler(row.wrestler_id)).filter((row): row is WrestlerRow => Boolean(row));
+  }
+
+  private disband(teamId: string): void {
+    for (const title of TITLES) {
+      if (this.holderRef(title.id) === teamId) this.db.prepare('UPDATE titles SET holder_id = NULL WHERE id = ?').run(title.id);
+    }
+    this.db.prepare('DELETE FROM tag_members WHERE team_id = ?').run(teamId);
+    this.db.prepare('UPDATE tag_teams SET disbanded = 1 WHERE id = ?').run(teamId);
+  }
+
+  private tagCard(wrestlerId: string | undefined) {
+    if (!wrestlerId) return null;
+    const profile = this.tagProfile(wrestlerId);
+    const team = this.teamOf(wrestlerId);
+    if (!profile || !team) return null;
+    return { id: team.id, ...profile };
+  }
+
+  private tagInvites(wrestlerId: string): { id: string; fromName: string; name: string }[] {
+    const rows = this.db
+      .prepare(`SELECT id, from_id, name FROM tag_invites WHERE to_id = ? AND status = 'pending'`)
+      .all(wrestlerId) as { id: string; from_id: string; name: string }[];
+    return rows.map((row) => ({ id: row.id, fromName: this.wrestler(row.from_id)?.ring_name ?? 'A wrestler', name: row.name }));
+  }
+
+  tagProfile(wrestlerId: string): { name: string; wins: number; losses: number; draws: number; partner: string; titles: string[] } | null {
+    const team = this.teamOf(wrestlerId);
+    if (!team) return null;
+    const partner = this.members(team.id).find((member) => member.id !== wrestlerId);
+    const titles = TITLES.filter((title) => this.holderRef(title.id) === team.id).map((title) => title.belt);
+    return { name: team.name, wins: team.wins, losses: team.losses, draws: team.draws, partner: partner?.ring_name ?? '', titles };
   }
 
   private news(text: string): void {

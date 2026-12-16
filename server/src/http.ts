@@ -72,6 +72,24 @@ async function route(game: Game, req: IncomingMessage, res: ServerResponse): Pro
     send(res, 200, { ok: true });
     return;
   }
+  if (req.method === 'GET' && url.pathname === '/ads/ssv') {
+    const result = await game.applySsv(url.search.replace(/^\?/, ''));
+    send(res, result.status, { ok: result.status === 200, credited: result.credited, reason: result.reason });
+    return;
+  }
+  const media = url.pathname.match(/^\/sponsors\/media\/([A-Za-z0-9._-]+)$/);
+  if (req.method === 'GET' && media) {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    try {
+      const file = readFileSync(join(process.cwd(), 'data', 'uploads', media[1]));
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.length });
+      res.end(file);
+    } catch {
+      send(res, 404, { ok: false, message: 'Missing media.' });
+    }
+    return;
+  }
   const body = req.method === 'POST' ? await readBody(req) : {};
   const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
   const accountId = token ? game.accountIdForToken(token) : null;
@@ -130,6 +148,29 @@ async function route(game: Game, req: IncomingMessage, res: ServerResponse): Pro
   else if (req.method === 'POST' && url.pathname === '/admin/lift') game.liftBan(accountId, String(body.accountId ?? ''));
   else if (req.method === 'POST' && url.pathname === '/admin/clear') game.clearFlags(accountId, String(body.accountId ?? ''));
   else if (req.method === 'POST' && url.pathname === '/admin/term') game.setTerm(accountId, String(body.term ?? ''), Boolean(body.enabled));
+  else if (req.method === 'POST' && url.pathname === '/admin/rewards') game.setRewardSettings(accountId, Number(body.coins), Number(body.cap));
+  else if (req.method === 'POST' && url.pathname === '/admin/sponsors') {
+    game.saveSponsor(accountId, body as never);
+  } else if (req.method === 'POST' && url.pathname === '/admin/sponsors/enabled') {
+    game.setSponsorEnabled(accountId, String(body.sponsorId ?? ''), Boolean(body.enabled));
+  } else if (req.method === 'GET' && url.pathname === '/admin/sponsors') {
+    send(res, 200, { ok: true, sponsors: game.sponsorAdminList(accountId) });
+    return;
+  } else if (req.method === 'POST' && url.pathname === '/rewards/sponsor/start') {
+    send(res, 200, { ok: true, ...game.startSponsorReward(accountId), world: game.world(accountId) });
+    return;
+  } else if (req.method === 'POST' && url.pathname === '/rewards/sponsor/complete') {
+    game.completeSponsorReward(accountId, String(body.token ?? ''));
+  } else if (req.method === 'POST' && url.pathname === '/sponsors/impression') game.recordSponsor(accountId, String(body.sponsorId ?? ''), 'impression');
+  else if (req.method === 'POST' && url.pathname === '/sponsors/click') game.recordSponsor(accountId, String(body.sponsorId ?? ''), 'click');
+  else if (req.method === 'POST' && url.pathname === '/tags/invite') game.inviteTag(accountId, String(body.wrestlerId ?? ''), String(body.name ?? ''));
+  else if (req.method === 'POST' && url.pathname === '/tags/respond') game.respondTag(accountId, String(body.inviteId ?? ''), Boolean(body.accept));
+  else if (req.method === 'POST' && url.pathname === '/tags/leave') game.leaveTag(accountId);
+  else if (req.method === 'POST' && url.pathname === '/tags/challenge') {
+    game.challengeTag(accountId, String(body.teamId ?? ''), Number(body.stake), (body.titleId as TitleId | null) ?? null);
+  } else if (req.method === 'POST' && url.pathname === '/tags/challenge/respond') {
+    game.respondTagMatch(accountId, String(body.challengeId ?? ''), Boolean(body.accept));
+  } else if (req.method === 'POST' && url.pathname === '/tags/bell') game.enterTagBell(accountId, body.slot as BellSlotId);
   else {
     send(res, 404, { ok: false, message: 'Not found.' });
     return;

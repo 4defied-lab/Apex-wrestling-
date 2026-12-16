@@ -8,34 +8,41 @@ export function Hud() {
   const { world } = useSession();
   const me = world?.me;
   return (
-    <View style={styles.bar}>
-      <Text style={styles.mark}>RINGLOX</Text>
-      <View style={styles.cluster}>
-        <Zap color={colors.gold} size={16} />
-        <Text style={styles.value}>{me ? `${me.energy}/100` : '—'}</Text>
-      </View>
-      <View style={styles.center}>
+    <View style={styles.wrap}>
+      <View style={styles.bar}>
+        <Text style={styles.mark}>RINGLOX</Text>
         <View style={styles.cluster}>
-          <Coins color={colors.gold} size={16} />
-          <Text style={styles.value}>{me ? me.cash.toLocaleString('en-US') : '—'}</Text>
+          <Zap color={colors.gold} size={16} />
+          <Text style={styles.value}>{me ? `${me.energy}/100` : '—'}</Text>
         </View>
-        <View style={styles.cluster}>
-          <Gem color={colors.face} size={16} />
-          <Text style={styles.value}>{me?.tokens ?? 0}</Text>
+        <View style={styles.center}>
+          <View style={styles.cluster}>
+            <Coins color={colors.gold} size={16} />
+            <Text style={styles.value}>{me ? me.cash.toLocaleString('en-US') : '—'}</Text>
+            {me ? <Text style={styles.rate}>{me.coinRate}/h</Text> : null}
+          </View>
+          <View style={styles.cluster}>
+            <Gem color={colors.face} size={16} />
+            <Text style={styles.value}>{me?.tokens ?? 0}</Text>
+          </View>
         </View>
+        {me?.champion ? (
+          <View style={styles.belt}>
+            <Crown color={colors.background} size={16} />
+          </View>
+        ) : (
+          <View style={styles.beltSpacer} />
+        )}
       </View>
-      {me?.champion ? (
-        <View style={styles.belt}>
-          <Crown color={colors.background} size={16} />
-        </View>
-      ) : (
-        <View style={styles.beltSpacer} />
-      )}
+      {world?.rewards.freeCapped ? <Text style={styles.cap}>Free coins capped at {world.rewards.freeCap}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  wrap: { backgroundColor: colors.card },
+  rate: { color: colors.secondary, fontSize: 11, fontWeight: '700' },
+  cap: { color: colors.gold, fontSize: 12, fontWeight: '700', paddingHorizontal: 14, paddingBottom: 8 },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

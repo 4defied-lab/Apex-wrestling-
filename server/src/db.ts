@@ -22,6 +22,7 @@ export function openDatabase(path: string): Database.Database {
       ban_warning INTEGER NOT NULL DEFAULT 0,
       ban_minutes INTEGER NOT NULL DEFAULT 0,
       banned_until INTEGER NOT NULL DEFAULT 0,
+      pending_coins INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS penalties (
@@ -72,6 +73,7 @@ export function openDatabase(path: string): Database.Database {
       last_promo_day TEXT,
       promo_json TEXT,
       last_win TEXT,
+      coin_accrued_at INTEGER,
       retired INTEGER NOT NULL DEFAULT 0,
       retired_on TEXT,
       created_at INTEGER NOT NULL
@@ -173,7 +175,84 @@ export function openDatabase(path: string): Database.Database {
       term TEXT PRIMARY KEY,
       enabled INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ad_rewards (
+      transaction_id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      zone_date TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sponsors (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      logo_url TEXT,
+      link_url TEXT,
+      slot TEXT NOT NULL,
+      title_id TEXT,
+      label TEXT,
+      media_url TEXT,
+      media_kind TEXT,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      impressions INTEGER NOT NULL DEFAULT 0,
+      clicks INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sponsor_events (
+      sponsor_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      zone_date TEXT NOT NULL,
+      PRIMARY KEY (sponsor_id, account_id, kind, zone_date)
+    );
+    CREATE TABLE IF NOT EXISTS tag_teams (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      league_id TEXT NOT NULL,
+      wins INTEGER NOT NULL DEFAULT 0,
+      losses INTEGER NOT NULL DEFAULT 0,
+      draws INTEGER NOT NULL DEFAULT 0,
+      disbanded INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tag_members (
+      team_id TEXT NOT NULL,
+      wrestler_id TEXT NOT NULL UNIQUE,
+      PRIMARY KEY (team_id, wrestler_id)
+    );
+    CREATE TABLE IF NOT EXISTS tag_challenges (
+      id TEXT PRIMARY KEY,
+      from_team TEXT NOT NULL,
+      to_team TEXT NOT NULL,
+      title_id TEXT,
+      stake INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tag_invites (
+      id TEXT PRIMARY KEY,
+      from_id TEXT NOT NULL,
+      to_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sponsor_watches (
+      token TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      sponsor_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      redeemed INTEGER NOT NULL DEFAULT 0
+    );
   `);
+  const accountCols = db.prepare('PRAGMA table_info(accounts)').all() as { name: string }[];
+  if (!accountCols.some((column) => column.name === 'pending_coins')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN pending_coins INTEGER NOT NULL DEFAULT 0');
+  }
+  const wrestlerCols = db.prepare('PRAGMA table_info(wrestlers)').all() as { name: string }[];
+  if (!wrestlerCols.some((column) => column.name === 'coin_accrued_at')) {
+    db.exec('ALTER TABLE wrestlers ADD COLUMN coin_accrued_at INTEGER');
+  }
   const insertTerm = db.prepare('INSERT OR IGNORE INTO speech_terms (term, enabled) VALUES (?, 1)');
   for (const term of BUILTIN_TERMS) insertTerm.run(term);
   const insertTitle = db.prepare('INSERT OR IGNORE INTO titles (id, holder_id) VALUES (?, NULL)');

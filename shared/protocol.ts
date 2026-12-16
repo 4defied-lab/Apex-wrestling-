@@ -4,6 +4,8 @@ import type { TitleId } from '../src/game/titles';
 import type { BellSlotId } from './clock';
 
 export const MIN_STAKE = 50;
+export const CHAMPION_STAKE = 150;
+export const FREE_COIN_CAP = 300;
 export const START_CASH = 500;
 export const ROUND_MS = 20_000;
 export const TALK_MAX = 200;
@@ -56,7 +58,36 @@ export interface BanView {
   message: string;
 }
 
+export interface SponsorCard {
+  id: string;
+  name: string;
+  logoUrl: string | null;
+  linkUrl: string | null;
+  label: string | null;
+  mediaUrl: string | null;
+  mediaKind: 'image' | 'video' | null;
+}
+
+export interface RewardOffer {
+  reward: number;
+  cap: number;
+  remaining: number;
+  freeCap: number;
+  freeCapped: boolean;
+  mode: 'admob' | 'sponsor';
+  sponsor: SponsorCard | null;
+}
+
+export interface SponsorAdmin extends SponsorCard {
+  slot: 'title' | 'banner' | 'presented' | 'rewarded';
+  titleId: string | null;
+  enabled: boolean;
+  impressions: number;
+  clicks: number;
+}
+
 export interface Me extends PublicWrestler {
+  accountId: string;
   email: string;
   cash: number;
   tokens: number;
@@ -67,6 +98,7 @@ export interface Me extends PublicWrestler {
   isAdmin: boolean;
   ban: BanView | null;
   flagCount: number;
+  coinRate: number;
 }
 
 export interface TitleView {
@@ -122,6 +154,7 @@ export interface MatchView {
   youAre: 'red' | 'blue';
   stake: number;
   titleName: string | null;
+  partnerName: string | null;
   phase: 'picking' | 'done';
   round: number;
   deadline: number;
@@ -168,6 +201,11 @@ export interface World {
   news: string[];
   notice: string | null;
   feed: FeedPost[];
+  rewards: RewardOffer;
+  banner: SponsorCard | null;
+  presentedBy: string | null;
+  tag: { id: string; name: string; partner: string; wins: number; losses: number; draws: number; titles: string[] } | null;
+  tagInvites: { id: string; fromName: string; name: string }[];
 }
 
 export interface FlagRow {
