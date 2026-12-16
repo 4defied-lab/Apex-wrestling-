@@ -92,6 +92,6 @@ const styles = StyleSheet.create({
   tabs: { flex: 1 },
   profile: { ...StyleSheet.absoluteFill, backgroundColor: colors.background },
   boot: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', gap: 18 },
-  bootLogo: { width: '72%', maxWidth: 320, aspectRatio: 1.04 },
+  bootLogo: { width: '72%', maxWidth: 320, aspectRatio: 1.1 },
   error: { color: colors.heel, padding: 16, fontWeight: '700' },
 });

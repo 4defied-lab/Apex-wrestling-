@@ -53,7 +53,7 @@ const styles = StyleSheet.create({
   logo: {
     width: '86%',
     maxWidth: 340,
-    aspectRatio: 1.04,
+    aspectRatio: 1.1,
     marginTop: 12,
   },
   rule: {
