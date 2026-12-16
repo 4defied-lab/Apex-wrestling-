@@ -1,4 +1,5 @@
 import type { Alignment, Strategy, Wrestler, WrestlerStats } from '../engine/matchEngine';
+import { GM_RESERVED, isReservedGmName } from './names';
 
 export const STAT_MIN = 40;
 export const STAT_MAX = 90;
@@ -69,7 +70,7 @@ export function novaDraft(): WrestlerDraft {
   return {
     ringName: 'Nova Quell',
     nickname: 'The Unfinished Verse',
-    alignment: 'face',
+    alignment: 'neutral',
     look: { ...NOVA_LOOK },
     stats: { power: 64, agility: 68, technique: 61, micSkill: 70 },
     signatureChoice: 'Verse Breaker',
@@ -87,6 +88,11 @@ export function pointsSpent(stats: WrestlerStats): number {
 
 export function pointsRemaining(stats: WrestlerStats): number {
   return STAT_BUDGET - pointsSpent(stats);
+}
+
+/** Every trainable stat at the existing cap. */
+export function maxedStats(): WrestlerStats {
+  return { power: STAT_MAX, agility: STAT_MAX, technique: STAT_MAX, micSkill: STAT_MAX };
 }
 
 export function adjustStat(stats: WrestlerStats, key: keyof WrestlerStats, delta: number): WrestlerStats | null {
@@ -119,14 +125,17 @@ export function validateDraft(draft: WrestlerDraft): DraftSuccess | DraftFailure
   const errors: string[] = [];
   const ringName = draft.ringName.trim();
   const nickname = draft.nickname.trim();
+  const reservedName =
+    isReservedGmName(draft.ringName) ||
+    isReservedGmName(draft.nickname) ||
+    (draft.signatureChoice === CUSTOM_MOVE && isReservedGmName(draft.customSignature)) ||
+    (draft.finisherChoice === CUSTOM_MOVE && isReservedGmName(draft.customFinisher));
+  if (reservedName) errors.push(GM_RESERVED);
   if (!/^[A-Za-z][A-Za-z' .-]{1,23}$/.test(ringName)) {
     errors.push('Ring name needs 2–24 letters.');
   }
   if (!/^[A-Za-z][A-Za-z' .-]{1,31}$/.test(nickname)) {
     errors.push('Nickname needs 2–32 letters.');
-  }
-  if (draft.alignment !== 'face' && draft.alignment !== 'heel') {
-    errors.push('Pick Face or Heel.');
   }
   if (!AVATAR_PRESETS.includes(draft.look.preset)) errors.push('Pick an illustrated look.');
   if (!ATTIRE_OPTIONS.includes(draft.look.attire)) errors.push('Pick an attire.');
@@ -157,7 +166,7 @@ export function validateDraft(draft: WrestlerDraft): DraftSuccess | DraftFailure
     ok: true,
     ringName,
     nickname,
-    alignment: draft.alignment,
+    alignment: 'neutral',
     look: { ...draft.look },
     stats: { ...draft.stats },
     signatureMove,

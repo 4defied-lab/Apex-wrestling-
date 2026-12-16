@@ -1,9 +1,9 @@
 import type { Wrestler } from '../engine/matchEngine';
-import { EXTRA_ROSTER } from './rosterExtra';
+import { EXTRA_ROSTER } from './fixtureExtra';
 
 /**
- * Original Apex Wrestling roster. Ring names, nicknames, and moves are
- * fictional. Nothing here is a real-world promotion, performer, or trademark.
+ * Engine fixtures only. These names exercise the simulator in tests.
+ * They are not opponents, champions, or a bookable roster.
  */
 
 export const KADEN_VORTEX: Wrestler = {

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Apex Wrestling",
+    "name": "Ringlox",
     "slug": "apex-wrestling",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -21,6 +21,17 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#121212",
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "imageWidth": 240
+        }
+      ]
+    ]
   }
 }

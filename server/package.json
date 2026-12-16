@@ -1,0 +1,21 @@
+{
+  "name": "apex-wrestling-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "max-stats": "tsx scripts/max-stats.ts",
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "socket.io": "^4.8.1",
+    "tsx": "^4.20.5"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.15.21",
+    "typescript": "^5.9.2"
+  }
+}

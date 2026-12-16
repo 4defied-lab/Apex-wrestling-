@@ -10,6 +10,7 @@
     "expo": "~58.1.0",
     "expo-haptics": "~58.0.8",
     "expo-linear-gradient": "~58.0.4",
+    "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
     "lucide-react-native": "^1.86.0",
     "react": "19.3.0",
@@ -18,14 +19,17 @@
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
     "react-native-svg": "15.16.0",
-    "react-native-web": "^0.21.4"
+    "react-native-web": "^0.21.4",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@react-native/jest-preset": "^0.88.1",
     "@types/jest": "30.0.0",
     "@types/react": "~19.3.0",
+    "@types/react-test-renderer": "^19.1.0",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
+    "react-test-renderer": "^19.3.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -38,7 +42,16 @@
   },
   "jest": {
     "preset": "jest-expo",
-    "watchman": false
+    "watchman": false,
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/server/"
+    ],
+    "transformIgnorePatterns": [
+      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|lucide-react-native))",
+      "/node_modules/react-native-reanimated/plugin/",
+      "/node_modules/@react-native/babel-preset/"
+    ]
   },
   "private": true
 }
