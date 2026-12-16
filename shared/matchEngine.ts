@@ -1,5 +1,5 @@
 /**
- * Apex Wrestling match engine.
+ * Ringlox match engine.
  *
  * A pure, seedable simulation of a singles match. The same two wrestlers
  * and the same seed always produce the same play-by-play. Pass a seed to

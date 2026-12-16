@@ -13,7 +13,7 @@ export interface LeagueDefinition {
 
 /** Top of the card down to the developmental yard. */
 export const LEAGUES: readonly LeagueDefinition[] = [
-  { id: 'apex', name: 'Apex Circuit', tier: 1, show: 'Circuit Grandstand' },
+  { id: 'apex', name: 'Ringlox Circuit', tier: 1, show: 'Circuit Grandstand' },
   { id: 'vanguard', name: 'Vanguard League', tier: 2, show: 'Vanguard Showcase' },
   { id: 'heartland', name: 'Heartland Loop', tier: 3, show: 'Heartland Fair' },
   { id: 'yard', name: 'The Yard', tier: 4, show: 'Yard Night' },
@@ -53,7 +53,7 @@ export interface Seat {
 /**
  * One Sunday of promotion and relegation.
  * Standings are Elo plus fans / 50. Across each boundary, the bottom of the
- * higher league swaps with the top of the lower league. Apex has no promotion.
+ * higher league swaps with the top of the lower league. Ringlox Circuit has no promotion.
  * The Yard has no relegation. Moves are decided before any swap.
  */
 export function promoteAndRelegate(

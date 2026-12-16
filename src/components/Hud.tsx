@@ -9,6 +9,7 @@ export function Hud() {
   const me = world?.me;
   return (
     <View style={styles.bar}>
+      <Text style={styles.mark}>RINGLOX</Text>
       <View style={styles.cluster}>
         <Zap color={colors.gold} size={16} />
         <Text style={styles.value}>{me ? `${me.energy}/100` : '—'}</Text>
@@ -45,6 +46,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.cardBorder,
     borderBottomWidth: cardBorderWidth,
   },
+  mark: { color: colors.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   cluster: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   center: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   value: { color: colors.text, fontWeight: '800' },

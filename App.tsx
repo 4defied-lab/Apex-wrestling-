@@ -47,7 +47,7 @@ function Gate() {
     return (
       <View style={styles.boot}>
         <ActivityIndicator color={colors.gold} />
-        <Text style={styles.bootText}>Apex Wrestling</Text>
+        <Text style={styles.bootText}>RINGLOX</Text>
       </View>
     );
   }

@@ -23,7 +23,7 @@ export const TITLES: readonly TitleDefinition[] = [
   {
     id: 'apex-crown',
     division: 'World Heavyweight',
-    belt: 'The Apex Crown',
+    belt: 'The Ringlox Crown',
     leagueId: 'apex',
     openingHolderId: 'malachai-graves',
   },

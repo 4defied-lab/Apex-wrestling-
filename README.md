@@ -1,4 +1,4 @@
-# Apex Wrestling
+# Ringlox
 
 A text-based pro-wrestling MMO in the spirit of the old Mxit wrestling sims. The look is **Modern Illustrated Text**: a dark broadcast booth, gold for the big spots, crimson when a finisher or a three-count lands. Every ring name, title, and move in this repo is original.
 
@@ -54,7 +54,7 @@ New wrestlers start Neutral. Other players can cast two Face or Heel votes a day
 
 Hate speech is rejected on the server for email, names, promos, chat, and other free text. The list is `server/src/speechTerms.ts` plus the `speech_terms` table, which an admin can add to or disable. Trash talk stays. Each hit bans Backstage for 1, then 2, then 4, then 8 minutes, and so on (`2^(n-1)`). The count does not reset. Matches still run. The warning names the length and the Johannesburg clock time it ends.
 
-Leagues, from the top: Apex Circuit, Vanguard League, Heartland Loop, and The Yard. New wrestlers start in The Yard. On every Johannesburg Sunday the top standing score in a league swaps with the bottom of the league above when both sides have at least two wrestlers. Standing score is Elo plus fans divided by 50. Titles start vacant. If a champion leaves the league, the belt is vacated.
+Leagues, from the top: Ringlox Circuit, Vanguard League, Heartland Loop, and The Yard. New wrestlers start in The Yard. On every Johannesburg Sunday the top standing score in a league swaps with the bottom of the league above when both sides have at least two wrestlers. Standing score is Elo plus fans divided by 50. Titles start vacant. If a champion leaves the league, the belt is vacated.
 
 Each league's primary belt is defended at 10:00, 15:00, and 20:00 Africa/Johannesburg. Entry escrows 50 cash. A champion who does not enter forfeits the belt. Booked wrestlers who are offline no-show: the one who is online takes both stakes and the belt; if neither is online the stakes are lost and the belt is vacant. Extra entrants are refunded. Live rounds give both players 20 seconds to lock a strategy. A missed pick is called as Aggressive Brawl.
 

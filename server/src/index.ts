@@ -16,7 +16,7 @@ mkdirSync(dirname(dbPath), { recursive: true });
 const game = new Game(openDatabase(dbPath), { adminEmails, now: () => new Date(), timers: true });
 const server = createHttp(game);
 server.listen(port, () => {
-  console.log(`Apex Wrestling server on :${port}`);
+  console.log(`Ringlox server on :${port}`);
   console.log(`Database ${dbPath}`);
 });
 

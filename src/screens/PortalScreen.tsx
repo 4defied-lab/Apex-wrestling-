@@ -15,7 +15,7 @@ export function PortalScreen({
     <SafeAreaView style={styles.safe}>
       <LinearGradient colors={['#1A1608', colors.background, '#12080C']} style={styles.fill}>
         <Text style={styles.kicker}>LIVE BROADCAST</Text>
-        <Text style={styles.title}>Apex Wrestling</Text>
+        <Text style={styles.title}>RINGLOX</Text>
         <LinearGradient
           colors={[colors.gold, colors.heel, colors.background]}
           start={{ x: 0, y: 0 }}
