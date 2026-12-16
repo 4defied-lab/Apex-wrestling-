@@ -1,7 +1,7 @@
 import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { Hud } from './src/components/Hud';
@@ -46,8 +46,8 @@ function Gate() {
   if (!session.ready) {
     return (
       <View style={styles.boot}>
+        <Image source={require('./assets/splash-icon.png')} style={styles.bootLogo} resizeMode="contain" accessibilityLabel="Ringlox" />
         <ActivityIndicator color={colors.gold} />
-        <Text style={styles.bootText}>RINGLOX</Text>
       </View>
     );
   }
@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
   shell: { flex: 1, backgroundColor: colors.background },
   tabs: { flex: 1 },
   profile: { ...StyleSheet.absoluteFill, backgroundColor: colors.background },
-  boot: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  bootText: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  boot: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', gap: 18 },
+  bootLogo: { width: '72%', maxWidth: 320, aspectRatio: 1.04 },
   error: { color: colors.heel, padding: 16, fontWeight: '700' },
 });
