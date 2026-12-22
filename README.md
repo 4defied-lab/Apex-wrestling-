@@ -18,6 +18,11 @@ npm start
 | `PORT` | `8787` | HTTP and Socket.IO share this port. |
 | `APEX_DB_PATH` | `./data/apex.sqlite` | SQLite file. The folder is created if needed. |
 | `ADMIN_EMAILS` | empty | Comma-separated admin emails. `ADMIN_USERNAMES` is accepted as the same list. |
+| `SMTP_HOST` | empty | Mail server. Leave unset to print verification codes in the server log. |
+| `SMTP_PORT` | `587` | SMTP port. Port `465` uses TLS. |
+| `SMTP_USER` | empty | SMTP username. |
+| `SMTP_PASS` | empty | SMTP password or app password. |
+| `MAIL_FROM` | `SMTP_USER` | From address on the verification email. |
 
 `GET /health` returns `{ "ok": true }`.
 
@@ -28,7 +33,7 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with **Expo Go** (SDK 58). Sign in with email and a password. The server does not send mail, and email verification is not implemented yet.
+Scan the QR code with **Expo Go** (SDK 58). Sign in with email and a password. A new account has to enter the 6-digit code from email before play. Accounts that already existed when verification was added stay verified.
 
 ## Run the app
 

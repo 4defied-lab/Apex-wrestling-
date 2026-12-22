@@ -10,7 +10,13 @@ export function harness(admins: string[] = []) {
   let now = Date.parse('2026-06-15T06:00:00.000Z');
   const dir = mkdtempSync(join(tmpdir(), 'apex-'));
   const db = openDatabase(join(dir, 'a.sqlite'));
-  const game = new Game(db, { adminEmails: admins, now: () => new Date(now), timers: false });
+  const game = new Game(db, {
+    adminEmails: admins,
+    now: () => new Date(now),
+    timers: false,
+    captureCodes: true,
+    mailer: { sendVerification: async () => undefined },
+  });
   return {
     game,
     db,
@@ -36,5 +42,7 @@ export function signup(game: Game, email: string, device = DEVICE): string {
   const { token } = game.register(email, 'password1', device);
   const id = game.accountIdForToken(token);
   if (!id) throw new Error('missing session');
+  const code = game.capturedCodes.get(id);
+  if (code) game.verifyEmail(id, code);
   return id;
 }

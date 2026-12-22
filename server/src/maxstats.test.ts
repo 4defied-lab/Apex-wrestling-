@@ -31,7 +31,13 @@ describe('max stats', () => {
     const dir = mkdtempSync(join(tmpdir(), 'apex-max-'));
     const path = join(dir, 'a.sqlite');
     const db = openDatabase(path);
-    const game = new Game(db, { adminEmails: [], now: () => new Date('2026-06-15T06:00:00.000Z'), timers: false });
+    const game = new Game(db, {
+      adminEmails: [],
+      now: () => new Date('2026-06-15T06:00:00.000Z'),
+      timers: false,
+      captureCodes: true,
+      mailer: { sendVerification: async () => undefined },
+    });
     const id = signup(game, 'ada.moss@gmail.com', 'device-script-ada');
     game.createWrestler(id, draft('Ada Moss'));
     game.retire(id);

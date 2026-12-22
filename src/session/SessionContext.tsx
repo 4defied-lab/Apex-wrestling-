@@ -31,6 +31,9 @@ interface SessionValue {
   flags: FlagRow[];
   register: (email: string, password: string) => Promise<boolean>;
   login: (email: string, password: string) => Promise<boolean>;
+  verifyEmail: (code: string) => Promise<boolean>;
+  resendCode: () => Promise<boolean>;
+  changeEmail: (email: string) => Promise<boolean>;
   logout: () => void;
   refresh: () => Promise<void>;
   createWrestler: (draft: WrestlerDraft) => Promise<boolean>;
@@ -150,6 +153,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       flags,
       register: (email, password) => apply('/auth/register', { email, password, deviceId: install }, null),
       login: (email, password) => apply('/auth/login', { email, password, deviceId: install }, null),
+      verifyEmail: (code) => apply('/auth/verify', { code }),
+      resendCode: () => apply('/auth/resend', {}),
+      changeEmail: (email) => apply('/auth/change-email', { email }),
       logout: () => {
         setToken(null);
         setWorld(null);

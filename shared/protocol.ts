@@ -187,6 +187,8 @@ export interface FeedPost {
 
 export interface World {
   me: Me | null;
+  email: string | null;
+  emailVerified: boolean;
   gameDate: string;
   serverNow: number;
   players: PublicWrestler[];

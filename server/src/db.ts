@@ -23,7 +23,22 @@ export function openDatabase(path: string): Database.Database {
       ban_minutes INTEGER NOT NULL DEFAULT 0,
       banned_until INTEGER NOT NULL DEFAULT 0,
       pending_coins INTEGER NOT NULL DEFAULT 0,
+      email_verified INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS email_codes (
+      account_id TEXT PRIMARY KEY,
+      canonical_email TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      sent_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS email_sends (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      canonical_email TEXT NOT NULL,
+      ip TEXT NOT NULL,
+      sent_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS penalties (
       canonical_email TEXT PRIMARY KEY,
@@ -248,6 +263,10 @@ export function openDatabase(path: string): Database.Database {
   const accountCols = db.prepare('PRAGMA table_info(accounts)').all() as { name: string }[];
   if (!accountCols.some((column) => column.name === 'pending_coins')) {
     db.exec('ALTER TABLE accounts ADD COLUMN pending_coins INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!accountCols.some((column) => column.name === 'email_verified')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE accounts SET email_verified = 1');
   }
   const wrestlerCols = db.prepare('PRAGMA table_info(wrestlers)').all() as { name: string }[];
   if (!wrestlerCols.some((column) => column.name === 'coin_accrued_at')) {

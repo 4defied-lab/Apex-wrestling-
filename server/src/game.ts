@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 
 import type Database from 'better-sqlite3';
 
@@ -70,6 +70,7 @@ import type { RewardOffer, SponsorAdmin, SponsorCard } from '../../shared/protoc
 import { planBell } from './bells.ts';
 import { fetchGoogleSsvKeys, verifyAdmobQuery, type SsvKey } from './ssv.ts';
 import { canonicalEmail, loginEmail, validEmail } from './email.ts';
+import { createMailer, type Mailer } from './mail.ts';
 import { hashPassword, newId, verifyPassword } from './passwords.ts';
 import { findHateSpeech } from './speech.ts';
 
@@ -85,6 +86,7 @@ interface AccountRow {
   ban_minutes: number;
   banned_until: number;
   pending_coins: number;
+  email_verified: number;
   created_at: number;
 }
 
@@ -164,6 +166,11 @@ const CHAMPION_STAKE = 150;
 const HOUR_MS = 60 * 60 * 1000;
 const OFFLINE_CAP_MS = 24 * HOUR_MS;
 const SPONSOR_WATCH_MS = 15_000;
+const CODE_TTL_MS = 10 * 60 * 1000;
+const RESEND_GAP_MS = 60 * 1000;
+const SENDS_PER_HOUR = 5;
+const IP_SENDS_PER_HOUR = 8;
+const MAX_CODE_ATTEMPTS = 5;
 
 export class Game {
   ssvKeys: SsvKey[] | null = null;
@@ -172,10 +179,12 @@ export class Game {
   private readonly rooms = new Map<string, Room>();
   private readonly seat = new Map<string, string>();
   onChange: (() => void) | null = null;
+  private mailer: Mailer | null = null;
+  readonly capturedCodes = new Map<string, string>();
 
   constructor(
     readonly db: Database.Database,
-    private readonly opts: { adminEmails: string[]; now: () => Date; timers: boolean },
+    private readonly opts: { adminEmails: string[]; now: () => Date; timers: boolean; mailer?: Mailer; captureCodes?: boolean },
   ) {
     if (!this.meta('game_date')) this.setMeta('game_date', zoneDate(this.opts.now()));
     this.voidLiveMatches();
@@ -204,7 +213,7 @@ export class Game {
     this.notify();
   }
 
-  register(rawEmail: string, password: string, deviceId: string): { token: string } {
+  register(rawEmail: string, password: string, deviceId: string, ip = 'local'): { token: string } {
     const email = this.cleanEmail(rawEmail);
     const canonical = canonicalEmail(email);
     this.assertDevice(deviceId);
@@ -233,10 +242,11 @@ export class Game {
     this.linkDevice(id, deviceId);
     const token = newId('tok');
     this.db.prepare('INSERT INTO sessions (token, account_id, created_at) VALUES (?, ?, ?)').run(token, id, this.now());
+    this.issueCode(this.account(id), ip, false);
     return { token };
   }
 
-  login(rawEmail: string, password: string, deviceId: string): { token: string } {
+  login(rawEmail: string, password: string, deviceId: string, ip = 'local'): { token: string } {
     const canonical = canonicalEmail(this.cleanEmail(rawEmail));
     this.assertDevice(deviceId);
     const account = this.db.prepare('SELECT * FROM accounts WHERE canonical_email = ?').get(canonical) as AccountRow | undefined;
@@ -244,7 +254,69 @@ export class Game {
     this.linkDevice(account.id, deviceId);
     const token = newId('tok');
     this.db.prepare('INSERT INTO sessions (token, account_id, created_at) VALUES (?, ?, ?)').run(token, account.id, this.now());
+    if (!account.email_verified) this.issueCode(account, ip, false);
     return { token };
+  }
+
+  emailVerified(accountId: string): boolean {
+    return this.account(accountId).email_verified === 1;
+  }
+
+  verifyEmail(accountId: string, rawCode: string): void {
+    const account = this.account(accountId);
+    if (account.email_verified) return;
+    const code = rawCode.trim();
+    if (!/^\d{6}$/.test(code)) throw new GameError('Enter the 6-digit code.');
+    const row = this.db.prepare('SELECT code_hash, expires_at, attempts FROM email_codes WHERE account_id = ?').get(accountId) as
+      | { code_hash: string; expires_at: number; attempts: number }
+      | undefined;
+    if (!row || row.expires_at <= this.now()) throw new GameError('That code has expired. Ask for a new one.');
+    if (row.attempts >= MAX_CODE_ATTEMPTS) throw new GameError('Too many tries. Ask for a new code.');
+    const actual = createHash('sha256').update(`${accountId}:${code}`).digest();
+    const expected = Buffer.from(row.code_hash, 'hex');
+    const matches = expected.length === actual.length && timingSafeEqual(expected, actual);
+    if (!matches) {
+      const attempts = row.attempts + 1;
+      this.db.prepare('UPDATE email_codes SET attempts = ? WHERE account_id = ?').run(attempts, accountId);
+      if (attempts >= MAX_CODE_ATTEMPTS) throw new GameError('Too many tries. Ask for a new code.');
+      throw new GameError('That code is wrong.');
+    }
+    this.db.prepare('UPDATE accounts SET email_verified = 1 WHERE id = ?').run(accountId);
+    this.db.prepare('DELETE FROM email_codes WHERE account_id = ?').run(accountId);
+    this.notify();
+  }
+
+  resendVerification(accountId: string, ip = 'local'): void {
+    const account = this.account(accountId);
+    if (account.email_verified) return;
+    this.issueCode(account, ip, true);
+  }
+
+  changeEmail(accountId: string, rawEmail: string, ip = 'local'): void {
+    const account = this.account(accountId);
+    if (account.email_verified) throw new GameError('This email is already verified.');
+    const email = this.cleanEmail(rawEmail);
+    const canonical = canonicalEmail(email);
+    this.screenLoose(canonical, '', 'email', email);
+    const taken = this.db.prepare('SELECT id FROM accounts WHERE canonical_email = ? AND id != ?').get(canonical, accountId);
+    if (taken) throw new GameError('That email is already registered. Sign in instead.');
+    const penalty = this.mergedPenalty(canonical, '');
+    this.db
+      .prepare(
+        `UPDATE accounts SET email = ?, canonical_email = ?, flag_count = ?, ban_warning = ?, ban_minutes = ?, banned_until = ? WHERE id = ?`,
+      )
+      .run(
+        email,
+        canonical,
+        Math.max(account.flag_count, penalty.flag_count),
+        Math.max(account.ban_warning, penalty.ban_warning),
+        Math.max(account.ban_minutes, penalty.ban_minutes),
+        Math.max(account.banned_until, penalty.banned_until),
+        accountId,
+      );
+    this.db.prepare('DELETE FROM email_codes WHERE account_id = ?').run(accountId);
+    this.issueCode(this.account(accountId), ip, true);
+    this.notify();
   }
 
   accountIdForToken(token: string): string | null {
@@ -267,6 +339,7 @@ export class Game {
 
   createWrestler(accountId: string, draft: WrestlerDraft): void {
     const account = this.account(accountId);
+    if (!account.email_verified) throw new GameError('Verify your email first.');
     if (this.activeRow(accountId)) throw new GameError('This account already has a wrestler. Retire them first.');
     const gate = validateDraft(draft);
     if (!gate.ok) throw new GameError(gate.errors[0] ?? 'That wrestler is not bookable.');
@@ -722,7 +795,9 @@ export class Game {
           ? 'Waiting for players.'
           : null;
     return {
-      me: meRow ? this.asMe(account, meRow, admin, today) : null,
+      me: meRow && account.email_verified ? this.asMe(account, meRow, admin, today) : null,
+      email: account.email,
+      emailVerified: account.email_verified === 1,
       gameDate: this.meta('game_date') ?? today,
       serverNow: this.now(),
       players,
@@ -2189,5 +2264,36 @@ export class Game {
 
   private setMeta(key: string, value: string): void {
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  private issueCode(account: AccountRow, ip: string, strict: boolean): void {
+    const now = this.now();
+    const last = this.db.prepare('SELECT sent_at FROM email_codes WHERE account_id = ?').get(account.id) as { sent_at: number } | undefined;
+    if (last && now - last.sent_at < RESEND_GAP_MS) {
+      if (strict) throw new GameError('Wait a minute before asking for another code.');
+      return;
+    }
+    const hourAgo = now - 60 * 60 * 1000;
+    const emailSends = (this.db.prepare('SELECT COUNT(*) AS n FROM email_sends WHERE canonical_email = ? AND sent_at > ?').get(account.canonical_email, hourAgo) as { n: number }).n;
+    const ipSends = (this.db.prepare('SELECT COUNT(*) AS n FROM email_sends WHERE ip = ? AND sent_at > ?').get(ip, hourAgo) as { n: number }).n;
+    if (emailSends >= SENDS_PER_HOUR || ipSends >= IP_SENDS_PER_HOUR) {
+      if (strict) throw new GameError('Too many codes were sent. Try again later.');
+      return;
+    }
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const codeHash = createHash('sha256').update(`${account.id}:${code}`).digest('hex');
+    this.db
+      .prepare(
+        `INSERT INTO email_codes (account_id, canonical_email, code_hash, expires_at, attempts, sent_at)
+         VALUES (?, ?, ?, ?, 0, ?)
+         ON CONFLICT(account_id) DO UPDATE SET canonical_email = excluded.canonical_email, code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at`,
+      )
+      .run(account.id, account.canonical_email, codeHash, now + CODE_TTL_MS, now);
+    this.db.prepare('INSERT INTO email_sends (canonical_email, ip, sent_at) VALUES (?, ?, ?)').run(account.canonical_email, ip, now);
+    if (this.opts.captureCodes) this.capturedCodes.set(account.id, code);
+    const mailer = this.opts.mailer ?? (this.mailer ??= createMailer());
+    void Promise.resolve(mailer.sendVerification(account.email, code)).catch((error: unknown) => {
+      console.error('Could not send the verification email.', error);
+    });
   }
 }

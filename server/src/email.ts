@@ -1,8 +1,6 @@
 /**
- * Email verification is not implemented. Any well-formed address can register.
- * The server does not send mail. A self-hosted checker can replace this later.
- *
  * Login email is trim + lowercase.
+ * Verification is stored against the canonical address.
  * The canonical form is what bans stick to.
  * Every address drops a +tag. gmail.com and googlemail.com also drop dots
  * in the local part, and googlemail.com is folded to gmail.com.

@@ -8,6 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Hud } from './src/components/Hud';
 import { RootTabs } from './src/navigation/RootTabs';
 import { AuthScreen } from './src/screens/AuthScreen';
+import { VerifyScreen } from './src/screens/VerifyScreen';
 import { CreateWrestlerScreen } from './src/screens/CreateWrestlerScreen';
 import { PortalScreen } from './src/screens/PortalScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
@@ -89,6 +90,8 @@ function Gate() {
   }
 
   if (!session.token) return <AuthScreen />;
+
+  if (session.world && !session.world.emailVerified) return <VerifyScreen />;
 
   if (!session.world?.me) {
     return (

@@ -30,7 +30,7 @@ export function createHttp(game: Game) {
   io.use((socket, next) => {
     const token = String(socket.handshake.auth?.token ?? '');
     const accountId = game.accountIdForToken(token);
-    if (!accountId) {
+    if (!accountId || !game.emailVerified(accountId)) {
       next(new Error('Sign in required'));
       return;
     }
@@ -93,13 +93,14 @@ async function route(game: Game, req: IncomingMessage, res: ServerResponse): Pro
   const body = req.method === 'POST' ? await readBody(req) : {};
   const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
   const accountId = token ? game.accountIdForToken(token) : null;
+  const ip = req.socket.remoteAddress ?? 'unknown';
   if (req.method === 'POST' && url.pathname === '/auth/register') {
-    const session = game.register(String(body.email ?? ''), String(body.password ?? ''), String(body.deviceId ?? ''));
+    const session = game.register(String(body.email ?? ''), String(body.password ?? ''), String(body.deviceId ?? ''), ip);
     send(res, 200, { ok: true, token: session.token, world: game.world(game.accountIdForToken(session.token) ?? '') });
     return;
   }
   if (req.method === 'POST' && url.pathname === '/auth/login') {
-    const session = game.login(String(body.email ?? ''), String(body.password ?? ''), String(body.deviceId ?? ''));
+    const session = game.login(String(body.email ?? ''), String(body.password ?? ''), String(body.deviceId ?? ''), ip);
     send(res, 200, { ok: true, token: session.token, world: game.world(game.accountIdForToken(session.token) ?? '') });
     return;
   }
@@ -107,8 +108,27 @@ async function route(game: Game, req: IncomingMessage, res: ServerResponse): Pro
     send(res, 401, { ok: false, message: 'Sign in again.' });
     return;
   }
+  if (req.method === 'POST' && url.pathname === '/auth/verify') {
+    game.verifyEmail(accountId, String(body.code ?? ''));
+    send(res, 200, { ok: true, world: game.world(accountId) });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/auth/resend') {
+    game.resendVerification(accountId, ip);
+    send(res, 200, { ok: true, world: game.world(accountId) });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/auth/change-email') {
+    game.changeEmail(accountId, String(body.email ?? ''), ip);
+    send(res, 200, { ok: true, world: game.world(accountId) });
+    return;
+  }
   if (req.method === 'GET' && url.pathname === '/me') {
     send(res, 200, { ok: true, world: game.world(accountId) });
+    return;
+  }
+  if (!game.emailVerified(accountId) && url.pathname !== '/account/delete') {
+    send(res, 403, { ok: false, message: 'Verify your email first.' });
     return;
   }
   if (req.method === 'GET' && url.pathname === '/admin/flags') {
