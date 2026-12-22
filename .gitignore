@@ -36,6 +36,11 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# local server database
+server/data/
+*.sqlite
+*.sqlite-journal
+
 # generated native folders
 /ios
 /android

@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Image, Pressable, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../theme/colors';
@@ -15,7 +15,7 @@ export function PortalScreen({
     <SafeAreaView style={styles.safe}>
       <LinearGradient colors={['#1A1608', colors.background, '#12080C']} style={styles.fill}>
         <Text style={styles.kicker}>LIVE BROADCAST</Text>
-        <Text style={styles.title}>Apex Wrestling</Text>
+        <Image source={require('../../assets/splash-icon.png')} style={styles.logo} resizeMode="contain" accessibilityLabel="Ringlox" />
         <LinearGradient
           colors={[colors.gold, colors.heel, colors.background]}
           start={{ x: 0, y: 0 }}
@@ -50,11 +50,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 12,
   },
-  title: {
-    color: colors.text,
-    fontSize: 42,
-    fontWeight: '800',
-    marginTop: 8,
+  logo: {
+    width: '86%',
+    maxWidth: 340,
+    aspectRatio: 1.1,
+    marginTop: 12,
   },
   rule: {
     height: 3,

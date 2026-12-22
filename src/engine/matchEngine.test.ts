@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { ROSTER, SAMPLE_BOUT } from '../data/roster';
+import { ROSTER, SAMPLE_BOUT } from './fixtures';
 import {
   simulateMatch,
   strategyBeats,

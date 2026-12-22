@@ -1,5 +1,5 @@
 /**
- * Broadcast dark-mode palette for Apex Wrestling.
+ * Broadcast dark-mode palette for Ringlox.
  * Card outlines in the UI are 1px (`cardBorderWidth`).
  */
 export const colors = {

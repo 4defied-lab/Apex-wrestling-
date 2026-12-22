@@ -7,6 +7,10 @@ export const TITLE_IDS = [
   'vanguard-cup',
   'heartland-seal',
   'yard-bell',
+  'tag-apex',
+  'tag-vanguard',
+  'tag-heartland',
+  'tag-yard',
 ] as const;
 
 export type TitleId = (typeof TITLE_IDS)[number];
@@ -23,7 +27,7 @@ export const TITLES: readonly TitleDefinition[] = [
   {
     id: 'apex-crown',
     division: 'World Heavyweight',
-    belt: 'The Apex Crown',
+    belt: 'The Ringlox Crown',
     leagueId: 'apex',
     openingHolderId: 'malachai-graves',
   },
@@ -62,4 +66,8 @@ export const TITLES: readonly TitleDefinition[] = [
     leagueId: 'yard',
     openingHolderId: 'willa-trent',
   },
+  { id: 'tag-apex', division: 'Tag Team', belt: 'Ringlox Tag Title', leagueId: 'apex', openingHolderId: '' },
+  { id: 'tag-vanguard', division: 'Tag Team', belt: 'Vanguard Tag Title', leagueId: 'vanguard', openingHolderId: '' },
+  { id: 'tag-heartland', division: 'Tag Team', belt: 'Heartland Tag Title', leagueId: 'heartland', openingHolderId: '' },
+  { id: 'tag-yard', division: 'Tag Team', belt: 'Yard Tag Title', leagueId: 'yard', openingHolderId: '' },
 ];
